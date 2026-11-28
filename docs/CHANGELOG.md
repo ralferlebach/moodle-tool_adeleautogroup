@@ -1,5 +1,18 @@
 # Changelog – tool_adeleautogroup
 
+## 0.1.0-dev (2026112800) – 28.11.2026, Nachlieferung CI (Version unverändert)
+
+- Begleit-Plugins in allen Workflows über `.github/scripts/adele-companions.sh`: je Plugin der erste
+  Branch aus gleichnamig, `development`, `main`, der die Version aus `version.php` erreicht. Vorher
+  hätte `main` die ADELE-`main`-Stände (2026100728) installiert – Moodle hätte die Installation mit
+  „Dependencies check failed“ abgelehnt (von `tools/ci_preflight.py` gefunden, nicht aus einem
+  CI-Lauf).
+- `tools/ci_preflight.py` und `make preflight`: was die CI vor dem ersten Test ablehnt (YAML,
+  Template-Platzhalter, Dienst-Container, Matrix, Begleit-Versionen je Branch, entfernte Dateien,
+  Release-Artefakt). Teil von `make check`.
+- CI-Lauf 124819020909 (main) lief auf dem uninitialisierten Template-Commit `2ce5ee5`
+  (`add-plugin {{GITHUBUSER}}/…`); er wird mit dem Push dieser Fassung gegenstandslos.
+
 ## 0.1.0-dev (2026112800) – 28.11.2026
 
 Erste Fassung nach Lastenheft/Pflichtenheft v1.1, aus `moodle-plugintemplate` angelegt.

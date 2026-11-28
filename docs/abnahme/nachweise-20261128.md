@@ -6,6 +6,7 @@ Alle Läufe lokal; GitHub-CI steht aus (Push durch den Nutzer).
 
 | Prüfung | Ergebnis | Nachweis (`adeleautogroup-0.1.0-nachweise.zip`) |
 |---|---|---|
+| Preflight (`tools/ci_preflight.py`, Branches development und main) | grün; Gegenprobe: Template-Commit P2 rot, erste Lieferung P5 rot (main → ADELE main 2026100728) | `lokal/preflight-gegenprobe.txt` |
 | Gate: moodle-plugin-ci 4.5.13 frisch, phplint, codechecker `--max-warnings 0`, phpdoc `--max-warnings 0`, validate, savepoints | grün (phpmd 39 Hinweise, in der CI nicht blockierend; phpcpd 0) | `gate/ci_gate_tool-2026112800.log` |
 | PHPUnit Tool, PostgreSQL | 43 Tests, 257 Assertions, grün | `phpunit/tool-pgsql.log` |
 | PHPUnit Tool, MariaDB | 43 Tests, 257 Assertions, grün | `phpunit/tool-mariadb.log` |

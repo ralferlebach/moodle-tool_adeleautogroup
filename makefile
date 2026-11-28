@@ -8,6 +8,7 @@
 #   make clear        — clear terminal
 #
 # Individual checks:
+#   make preflight    — what the CI refuses before any test (tools/ci_preflight.py)
 #   make lint-php     — PHPCS Moodle coding standard
 #   make lint-phpdoc  — Moodle PHPDoc checker
 #   make lint-js      — ESLint on AMD source files (skipped when amd/src/ is empty)
@@ -70,7 +71,7 @@ MOODLE_WWWROOT = $(shell $(PHP) -r "define('CLI_SCRIPT',1); define('ABORT_AFTER_
 # Optional: override the base URL Playwright uses (otherwise seed.php sets it).
 ADELEAUTOGROUP_BASE_URL ?= $(MOODLE_WWWROOT)
 
-.PHONY: all fix check clear \
+.PHONY: all fix check clear preflight \
         lint-php lint-phpdoc lint-js lint-mustache lint-cpd lint-md \
         lint-react test-react react build \
         fix-lint-php fix-phpdoc amd phpunit \
@@ -83,7 +84,7 @@ fix: clear fix-phpdoc fix-lint-php build
 	@echo ""
 	@echo "=== All fixes complete. ==="
 
-check: clear lint-php lint-phpdoc lint-mustache lint-cpd lint-js lint-react build test-react phpunit
+check: clear preflight lint-php lint-phpdoc lint-mustache lint-cpd lint-js lint-react build test-react phpunit
 	@echo ""
 	@echo "=== All checks complete. Review output above for errors. ==="
 
@@ -260,3 +261,14 @@ playwright: clear
 	fi
 	cd $(PLAYWRIGHT_DIR) && eval "$$($(PHP) seed.php)" && \
 		$(if $(ADELEAUTOGROUP_BASE_URL),ADELEAUTOGROUP_BASE_URL='$(ADELEAUTOGROUP_BASE_URL)' )$(NPM) test
+
+# --- CI preflight ---------------------------------------------------------------
+# Workflows, service containers, template placeholders, matrix, stale files, release artefact;
+# with SIBLINGS (a directory holding git clones moodle-local_adele, moodle-mod_adele,
+# moodle-enrol_adele) also the companion versions per branch.
+SIBLINGS ?=
+preflight:
+	@echo ""
+	@echo "=== CI preflight ==="
+	python3 -I $(PLUGIN_DIR)/tools/ci_preflight.py $(PLUGIN_DIR) --branch development --branch main \
+		$(if $(SIBLINGS),--siblings $(SIBLINGS),--skip-companions)

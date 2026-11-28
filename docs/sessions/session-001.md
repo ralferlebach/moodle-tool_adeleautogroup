@@ -34,6 +34,14 @@ enrol `bb72744`).
 `ensure_teacher_instance` (Test); `enrol_adele\local\reconciler::reconcile_user`,
 `reconcile_host_user` (Fixtures).
 
+## Nachtrag CI (28.11.2026, 15 Uhr)
+
+- Lauf 124819020909 (main): Template-Commit `2ce5ee5` mit Platzhaltern – nicht die Lieferung.
+- Preflight fand in der ersten Lieferung: Branch `main` hätte ADELE `main` (2026100728) installiert,
+  unter der Abhängigkeit 2026112800. Behoben mit `adele-companions.sh` (alle Workflows).
+- Release gate der ADELE-Plugins (Läufe 124786856802, 124786949585, 124787005615): `mysql:8.4` mit
+  `MYSQL_USER: 'root'` startete nicht. In local, mod, enrol behoben (Version unverändert).
+
 ## Offen
 
 - Inverse Lese-API in local_adele (Issue-Entwurf `issues/local_adele-issue-inverse-node-course-api.md`).

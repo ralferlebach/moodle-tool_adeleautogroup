@@ -67,17 +67,6 @@ jobs:
           OWNER="${GITHUB_REPOSITORY_OWNER}"
           echo "ADELE-Plugins von $OWNER, Ref: $SIBLING_REF (sonst main)"
 
-          install_plugin () {
-            local sib="$1" dest="$2" src="/tmp/src_$1"
-            rm -rf "$src" "moodle/$dest"
-            git clone --depth 1 --branch "$SIBLING_REF" \
-              "https://github.com/$OWNER/moodle-${sib}_adele.git" "$src" \
-              || git clone --depth 1 --branch main \
-                 "https://github.com/$OWNER/moodle-${sib}_adele.git" "$src"
-            mkdir -p "$(dirname "moodle/$dest")"
-            cp -a "$src" "moodle/$dest"
-            rm -rf "moodle/$dest/.git"
-          }
 
           # The plugin under test comes from this checkout, never from a clone.
           rm -rf "moodle/admin/tool/adeleautogroup"
@@ -87,9 +76,10 @@ jobs:
 
           # version.php requires local_adele, mod_adele and enrol_adele: without them Moodle
           # refuses to install the tool.
-          install_plugin local local/adele
-          install_plugin mod mod/adele
-          install_plugin enrol enrol/adele
+          # The same choice as the CI jobs: the first of $SIBLING_REF, development, main that reaches
+          # the versions version.php requires.
+          OWNER="$OWNER" REF="$SIBLING_REF" VERSION_PHP=plugin/version.php \
+            bash plugin/.github/scripts/adele-companions.sh copy moodle
 
       - name: Verify a clean plugin layout
         run: |
