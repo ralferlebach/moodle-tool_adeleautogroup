@@ -14,15 +14,25 @@
 // You should have received a copy of the GNU General Public License
 // along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
+namespace tool_adeleautogroup\local;
+
 /**
- * German strings for {{COMPONENT}}.
+ * The state of the ADELE plugins cannot be read: a plugin is missing, too old or switched off.
  *
- * @package    {{COMPONENT}}
- * @copyright  {{YEAR}} {{AUTHOR}}
+ * "Unknown" is never "nobody": whoever catches this blocks and retries, and changes no group
+ * (Pflichtenheft 2.2, L10).
+ *
+ * @package    tool_adeleautogroup
+ * @copyright  2026 Ralf Erlebach
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-
-defined('MOODLE_INTERNAL') || die();
-
-$string['pluginname'] = '{{PLUGINTITLE}}';
-$string['privacy:metadata'] = 'Das Plugin {{PLUGINTITLE}} speichert keine personenbezogenen Daten.';
+class adapter_unavailable extends \moodle_exception {
+    /**
+     * Constructor.
+     *
+     * @param string $reason Why the state cannot be read (not translated, for logs and the status line).
+     */
+    public function __construct(string $reason) {
+        parent::__construct('adapterunavailable', 'tool_adeleautogroup', '', $reason, $reason);
+    }
+}

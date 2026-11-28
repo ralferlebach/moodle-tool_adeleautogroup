@@ -14,10 +14,10 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Playwright configuration for the {{COMPONENT}} browser tests.
+ * Playwright configuration for the tool_adeleautogroup browser tests.
  *
- * @module     {{COMPONENT}}/playwright.config
- * @copyright  2026 {{AUTHOR}}
+ * @module     tool_adeleautogroup/playwright.config
+ * @copyright  2026 Ralf Erlebach
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
@@ -27,9 +27,12 @@ module.exports = defineConfig({
   testDir: '.',
   timeout: 60000,
   expect: { timeout: 10000 },
-  retries: process.env.CI ? 1 : 0,
+  // No retries: a flaky pass would hide exactly the kind of race these journeys are about.
+  retries: 0,
+  // One worker: the journeys run the site's task queue, which is shared.
+  workers: 1,
   use: {
-    baseURL: process.env.FLEXACCESS_BASE_URL || 'http://localhost:8000',
+    baseURL: process.env.ADELEAUTOGROUP_BASE_URL || 'http://localhost:8000',
     headless: true,
     // Captured on every run, not just on failure: a green run's trace documents the intended
     // journey end to end and its screenshots are usable as illustrations.

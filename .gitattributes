@@ -1,8 +1,8 @@
 # Distribution rules for `git archive` (the GitHub release tarball/zip).
 #
 # Principle: the released package is a reproducible *source* release of the
-# plugin — everything Moodle runs — but none of the development, CI or
-# load-testing machinery.
+# plugin — everything Moodle runs — but none of the development or CI
+# machinery.
 
 # --- Never distribute: repository and CI plumbing -------------------------
 /.github            export-ignore
@@ -20,10 +20,9 @@
 /tools              export-ignore
 /node_modules       export-ignore
 
-# --- Never distribute: load- and browser-test harnesses -------------------
-# These seed courses/users, enable web services and mint tokens: fine as a
-# developer/CI tool, but they have no place on a production Moodle server.
-/tests/load         export-ignore
+# --- Never distribute: browser-test harness ---------------------------------
+# It seeds courses and users: fine as a developer/CI tool, but it has no place
+# on a production Moodle server.
 /tests/playwright   export-ignore
 # Only relevant when a repository is updated in place. Moodle's ZIP installation replaces
 # the plugin directory as a whole, so a stale file cannot survive it.

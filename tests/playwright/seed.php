@@ -15,78 +15,102 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * CLI seed for the {{COMPONENT}} Playwright tests.
+ * CLI seed for the tool_adeleautogroup Playwright tests.
  *
- * Creates a course with an anonymous-temporary {{PLUGINTITLE}} instance and prints the base URL, course
- * id and course name as shell "export" lines so the CI runner can source them.
+ * Builds an ADELE world the way ADELE builds it: a learning path whose node course is the target
+ * course Z, embedded with mod_adele in a host course H; three learners with an own enrolment in H
+ * whose path makes enrol_adele enrol them in Z; a teacher of Z; two empty groups G1, G2 in Z.
+ * Z is NOT activated - the browser does that, after the preview. Prints shell "export" lines.
  *
- * @package    {{COMPONENT}}
- * @copyright  2026 {{AUTHOR}}
+ * Every run creates new courses and users (unique suffix), so runs never share state.
+ *
+ * @package    tool_adeleautogroup
+ * @copyright  2026 Ralf Erlebach
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
 define('CLI_SCRIPT', true);
-require(__DIR__ . '/../../../../config.php');
+require(__DIR__ . '/../../../../../config.php');
 require_once($CFG->dirroot . '/course/lib.php');
 require_once($CFG->dirroot . '/user/lib.php');
+require_once($CFG->dirroot . '/group/lib.php');
+require_once($CFG->libdir . '/enrollib.php');
 
-// A presentable name: the screenshots of a green run are used as illustrations.
-$coursename = 'My favourite course';
+$suffix = substr(md5(uniqid('', true)), 0, 6);
+$password = getenv('ADELEAUTOGROUP_E2E_PASS') ?: 'AutoGroup-E2E-1!';
 $category = \core_course_category::get_default();
-$course = create_course((object) [
-    'fullname' => $coursename,
-    // Unique by construction: two seeds started within the same second would otherwise
-    // collide on the shortname and the course could not be created.
-    'shortname' => uniqid('FAPW', true),
-    'category' => $category->id,
-    'visible' => 1,
+$z = create_course((object) ['fullname' => "Statistik Grundlagen {$suffix}", 'shortname' => "AGZ{$suffix}",
+    'category' => $category->id]);
+$h = create_course((object) ['fullname' => "Einführungswoche {$suffix}", 'shortname' => "AGH{$suffix}",
+    'category' => $category->id]);
+
+$user = function (string $username, string $firstname, string $lastname) use ($password, $CFG): int {
+    return (int) user_create_user((object) [
+        'username' => $username, 'password' => $password, 'firstname' => $firstname, 'lastname' => $lastname,
+        'email' => "{$username}@example.invalid", 'confirmed' => 1, 'mnethostid' => $CFG->mnet_localhost_id,
+    ], true, false);
+};
+$manual = enrol_get_plugin('manual');
+$enrol = function (int $userid, \stdClass $course, string $role) use ($manual, $DB): void {
+    $instance = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'manual'], '*', MUST_EXIST);
+    $manual->enrol_user($instance, $userid, (int) $DB->get_field('role', 'id', ['shortname' => $role], MUST_EXIST));
+};
+
+$teacher = $user("agteacher{$suffix}", 'Tara', 'Teacher');
+$enrol($teacher, $z, 'editingteacher');
+
+// The path: Z is its only (starting) node; embedded in H.
+$json = ['tree' => ['nodes' => [[
+    'id' => 'dndnode_1', 'type' => 'courseNode', 'parentCourse' => ['starting_node'],
+    'data' => ['course_node_id' => [(int) $z->id]],
+]], 'edges' => []]];
+$lpid = (int) $DB->insert_record('local_adele_learning_paths', (object) [
+    'name' => "Lernpfad Statistik {$suffix}", 'description' => '', 'timecreated' => time(), 'timemodified' => time(),
+    'createdby' => get_admin()->id, 'json' => json_encode($json),
+]);
+$DB->insert_record('adele', (object) [
+    'course' => $h->id, 'name' => 'Lernpfad', 'intro' => '', 'introformat' => 1, 'learningpathid' => $lpid,
+    'participantslist' => '1', 'hostenrolmentmode' => 'visible', 'userlist' => 1, 'view' => 1,
+    'timecreated' => time(), 'timemodified' => time(),
 ]);
 
-set_config('allowwidening', 1, '{{COMPONENT}}');
-$plugin = enrol_get_plugin('{{PLUGINNAME}}');
-$enrolid = $plugin->add_instance($course, ['status' => ENROL_INSTANCE_ENABLED]);
-\{{COMPONENT}}\local\instance_config::save($enrolid, [
-    'allowtemporary' => 1,
-    'allowquick' => 1,
-    'maxparticipants' => 0,
-]);
-
-// The browser journey cannot read verification email, so persistence is immediate on this test
-// site, and the {{PLUGINTITLE}} auth method must be enabled so converted accounts can log in again.
-set_config('requireemailverification', 0, '{{COMPONENT}}');
-$enabledauths = get_enabled_auth_plugins();
-if (!in_array('{{PLUGINNAME}}', $enabledauths, true)) {
-    $enabledauths[] = '{{PLUGINNAME}}';
-    set_config('auth', implode(',', $enabledauths));
+$learners = [];
+foreach ([['Lena', 'Lernt'], ['Max', 'Muster'], ['Nora', 'Neu']] as $i => [$first, $last]) {
+    $id = $user("aglearner{$i}{$suffix}", $first, $last);
+    $enrol($id, $h, 'student');
+    $json['user_path_relation'] = ['dndnode_1' => ['feedback' => ['status' => 'accessible']]];
+    $existing = $DB->get_record('local_adele_path_user', ['learning_path_id' => $lpid, 'user_id' => $id, 'status' => 'active']);
+    if ($existing) {
+        $DB->set_field('local_adele_path_user', 'json', json_encode($json), ['id' => $existing->id]);
+    } else {
+        $DB->insert_record('local_adele_path_user', (object) [
+            'user_id' => $id, 'course_id' => 0, 'learning_path_id' => $lpid, 'status' => 'active', 'timecreated' => time(),
+            'timemodified' => time(), 'createdby' => $id, 'json' => json_encode($json),
+        ]);
+    }
+    \enrol_adele\local\reconciler::reconcile_user($lpid, $id);
+    $learners[] = "{$first} {$last}";
 }
+$g1 = groups_create_group((object) ['courseid' => $z->id, 'name' => "Übungsgruppe A {$suffix}"]);
+$g2 = groups_create_group((object) ['courseid' => $z->id, 'name' => "Übungsgruppe B {$suffix}"]);
+// Nothing of this may have queued work for the tool: Z is not active.
 
-echo "export FLEXACCESS_BASE_URL='" . $CFG->wwwroot . "'\n";
-echo "export FLEXACCESS_COURSE_ID='" . $course->id . "'\n";
-echo "export FLEXACCESS_COURSE_NAME='" . $coursename . "'\n";
-// A manager account for the authenticated accessibility checks of the plugin's own administration
-// pages. Created on a throwaway CI site only; the specs skip when the variables are absent.
-$adminuser = $DB->get_record('user', ['username' => 'flexa11y'], '*', IGNORE_MISSING);
-if (!$adminuser) {
-    $adminuser = \core_user::get_user(
-        user_create_user((object) [
-            'username' => 'flexa11y',
-            'password' => 'Flex-A11y-Pass!1',
-            'firstname' => 'Access',
-            'lastname' => 'Checker',
-            'email' => 'flexa11y@example.invalid',
-            'confirmed' => 1,
-            'mnethostid' => $CFG->mnet_localhost_id,
-        ], true, false)
-    );
+$out = [
+    'ADELEAUTOGROUP_BASE_URL' => $CFG->wwwroot,
+    'ADELEAUTOGROUP_MOODLE_ROOT' => $CFG->dirroot,
+    'ADELEAUTOGROUP_COURSE_ID' => $z->id,
+    'ADELEAUTOGROUP_COURSE_NAME' => $z->fullname,
+    'ADELEAUTOGROUP_HOST_ID' => $h->id,
+    'ADELEAUTOGROUP_LP_ID' => $lpid,
+    'ADELEAUTOGROUP_LP_NAME' => "Lernpfad Statistik {$suffix}",
+    'ADELEAUTOGROUP_G1_ID' => $g1,
+    'ADELEAUTOGROUP_G1_NAME' => "Übungsgruppe A {$suffix}",
+    'ADELEAUTOGROUP_G2_ID' => $g2,
+    'ADELEAUTOGROUP_G2_NAME' => "Übungsgruppe B {$suffix}",
+    'ADELEAUTOGROUP_TEACHER' => "agteacher{$suffix}",
+    'ADELEAUTOGROUP_PASS' => $password,
+    'ADELEAUTOGROUP_LEARNERS' => implode('|', $learners),
+];
+foreach ($out as $key => $value) {
+    echo "export {$key}=" . escapeshellarg((string) $value) . "\n";
 }
-role_assign(
-    $DB->get_field('role', 'id', ['shortname' => 'manager']),
-    $adminuser->id,
-    \context_system::instance()->id
-);
-
-// Deliberately NOT called FLEXACCESS_ADMIN_*: this is a manager, not the site administrator.
-// Overriding the admin credentials with it denied the specs access to /admin pages that require
-// moodle/site:config.
-echo "export FLEXACCESS_MANAGER_USER='flexa11y'\n";
-echo "export FLEXACCESS_MANAGER_PASS='Flex-A11y-Pass!1'\n";

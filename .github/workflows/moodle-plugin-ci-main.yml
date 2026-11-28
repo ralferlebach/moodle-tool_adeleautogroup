@@ -1,10 +1,17 @@
 ##############################################################################
-# Moodle Plugin CI - main (release) pipeline - {{COMPONENT}}
+# Moodle Plugin CI - main (release) pipeline - tool_adeleautogroup
 #
 # Runs ONLY on push / PR to main; provides the "CI complete" status check for
 # branch protection. Full SEQUENTIAL pipeline per matrix cell across the
-# supported Moodle 4.5/5.0/5.2 x PHP x DB matrix. PHP-only plugin: no grunt /
+# supported Moodle 4.5 x PHP x DB matrix. PHP-only plugin: no grunt /
 # mustache. The fast parallel pipeline lives in moodle-plugin-ci-dev.yml.
+#
+# Companions: local_adele, mod_adele and enrol_adele (version.php requires them
+# at 2026112800). They come from the owner of the code under test (for a pull
+# request the owner of its HEAD) and from the branch of the same name if the
+# companion has one, otherwise "main" - the same rule as in the ADELE plugins.
+# Moodle 4.5 only (Lastenheft L14, D08: no 5.x claim); PHP 8.2 and 8.3; PHP 8.1
+# is not tested (local_adele #11). Both databases: MariaDB and PostgreSQL.
 ##############################################################################
 
 name: Moodle Plugin CI Main
@@ -46,14 +53,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { moodle: MOODLE_405_STABLE, php: '8.1', database: pgsql }
-          - { moodle: MOODLE_405_STABLE, php: '8.1', database: mariadb }
           - { moodle: MOODLE_405_STABLE, php: '8.2', database: pgsql }
+          - { moodle: MOODLE_405_STABLE, php: '8.2', database: mariadb }
+          - { moodle: MOODLE_405_STABLE, php: '8.3', database: pgsql }
           - { moodle: MOODLE_405_STABLE, php: '8.3', database: mariadb }
-          - { moodle: MOODLE_500_STABLE, php: '8.2', database: pgsql }
-          - { moodle: MOODLE_500_STABLE, php: '8.3', database: mariadb }
-          - { moodle: MOODLE_502_STABLE, php: '8.3', database: pgsql }
-          - { moodle: MOODLE_502_STABLE, php: '8.3', database: mariadb }
     steps:
       - name: Check out repository code
         uses: actions/checkout@v4
@@ -81,9 +84,7 @@ jobs:
           sudo locale-gen en_AU.UTF-8
       - name: Install Moodle, dependencies and plugin
         run: |
-          moodle-plugin-ci add-plugin {{GITHUBUSER}}/moodle-{{COMPONENT}}
-          moodle-plugin-ci add-plugin {{GITHUBUSER}}/moodle-{{COMPONENT}}
-          moodle-plugin-ci add-plugin {{GITHUBUSER}}/moodle-{{COMPONENT}}
+          OWNER="${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}"; REF="${{ github.head_ref || github.ref_name }}"; for sib in local mod enrol; do url="https://github.com/$OWNER/moodle-${sib}_adele.git"; br=main; git ls-remote --exit-code --heads "$url" "$REF" >/dev/null 2>&1 && br="$REF"; echo "companion ${sib}_adele: $OWNER@$br"; moodle-plugin-ci add-plugin --branch "$br" "$OWNER/moodle-${sib}_adele"; done
           moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
         env:
           DB: ${{ matrix.database }}
@@ -117,7 +118,7 @@ jobs:
       - name: Behat features
         id: behat
         if: ${{ always() }}
-        run: set -o pipefail; moodle-plugin-ci behat --profile chrome --tags "@{{COMPONENT}}&&~@broken" --dump 2>&1 | tee ci-logs/behat.log
+        run: set -o pipefail; moodle-plugin-ci behat --profile chrome --tags "@tool_adeleautogroup&&~@broken" --dump 2>&1 | tee ci-logs/behat.log
       - name: Collect error summary
         if: ${{ always() }}
         run: |
@@ -151,7 +152,7 @@ jobs:
           if-no-files-found: warn
 
   ecosystem-lockstep:
-    name: Ecosystem version lockstep
+    name: ADELE dependency versions
     runs-on: ubuntu-22.04
     steps:
       - name: Check out plugin
@@ -159,37 +160,32 @@ jobs:
         with:
           path: plugin
 
-      - name: All four {{PLUGINTITLE}} plugins must ship the same version
+      - name: The companions must be at least the versions version.php requires
+        env:
+          OWNER: ${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}
+          REF: ${{ github.head_ref || github.ref_name }}
         run: |
+          # version.php requires local_adele, mod_adele and enrol_adele at a version. The companions
+          # are taken by the same rule as in the test job (same-named branch, otherwise main); a
+          # companion behind the requirement would make Moodle refuse to install - reported here
+          # by name instead of as "Dependencies check failed" deep in the install log.
           get_version() {
-            grep -oE '\$plugin->version[[:space:]]*=[[:space:]]*[0-9]+' "$1"               | grep -oE '[0-9]+$'
+            grep -oE '\$plugin->version[[:space:]]*=[[:space:]]*[0-9]+' "$1" | grep -oE '[0-9]+$'
           }
-          own=$(get_version plugin/version.php)
-          echo "This plugin: $own"
           rc=0
-          for sib in auth enrol mod tool; do
-            git clone --depth 1 --branch main               "https://github.com/{{GITHUBUSER}}/moodle-${sib}_{{PLUGINNAME}}.git" "/tmp/$sib" >/dev/null 2>&1
-            sibver=$(get_version "/tmp/$sib/version.php")
-            echo "  ${sib}_{{PLUGINNAME}}: $sibver"
-            if [[ "$sibver" != "$own" ]]; then
-              echo "  MISMATCH: expected $own"
+          for sib in local mod enrol; do
+            need=$(grep -oE "'${sib}_adele'[[:space:]]*=>[[:space:]]*[0-9]+" plugin/version.php | grep -oE '[0-9]+$')
+            url="https://github.com/$OWNER/moodle-${sib}_adele.git"; br=main
+            git ls-remote --exit-code --heads "$url" "$REF" >/dev/null 2>&1 && br="$REF"
+            git clone --depth 1 --branch "$br" "$url" "/tmp/$sib" >/dev/null 2>&1
+            have=$(get_version "/tmp/$sib/version.php")
+            echo "  ${sib}_adele@$br: $have (required: $need)"
+            if [[ -z "$have" || -z "$need" || "$have" -lt "$need" ]]; then
+              echo "  ZU ALT oder nicht lesbar: ${sib}_adele"
               rc=1
             fi
           done
-          if [[ $rc -ne 0 ]]; then
-            # Four separate repositories can only be pushed one after another, so during a rollout
-            # the siblings are legitimately still on the previous version. Failing here would make
-            # the first three pushes red every single time - the gate would be noise, not a gate.
-            # It is therefore enforced where "released together" is actually claimed: on a tag.
-            if [[ "${{ github.ref_type }}" == "tag" ]]; then
-              echo "Release gate: a tagged release requires all four plugins at one version."
-              exit 1
-            fi
-            echo "::warning::Ecosystem versions differ - expected while a rollout is in progress."
-            echo "Kein Fehler: auf einem Branch-Push wird der Gleichstand nur berichtet."
-            exit 0
-          fi
-          echo "All four plugins are in lockstep."
+          exit $rc
 
   release-artefact:
     name: Release artefact contents
@@ -202,7 +198,7 @@ jobs:
         run: |
           # git archive is what honours .gitattributes export-ignore. Building the artefact here
           # means the gate tests the file set that is actually shipped, not the working tree.
-          git archive --format=tar --prefix={{PLUGINNAME}}/ HEAD > /tmp/release.tar
+          git archive --format=tar --prefix=adeleautogroup/ HEAD > /tmp/release.tar
           tar -tf /tmp/release.tar > /tmp/release.list
           echo "Artefakt enthält $(wc -l < /tmp/release.list) Einträge."
 
@@ -210,9 +206,9 @@ jobs:
         run: |
           rc=0
           while read -r forbidden; do
-            if grep -qE "^{{PLUGINNAME}}/${forbidden}" /tmp/release.list; then
+            if grep -qE "^adeleautogroup/${forbidden}" /tmp/release.list; then
               echo "VERBOTEN im Release-Artefakt: $forbidden"
-              grep -E "^{{PLUGINNAME}}/${forbidden}" /tmp/release.list | head -5
+              grep -E "^adeleautogroup/${forbidden}" /tmp/release.list | head -5
               rc=1
             fi
           done <<'PATTERNS'
@@ -234,7 +230,7 @@ jobs:
 
       - name: The artefact must still contain what Moodle runs
         run: |
-          for required in {{PLUGINNAME}}/version.php {{PLUGINNAME}}/lang {{PLUGINNAME}}/db; do
+          for required in adeleautogroup/version.php adeleautogroup/lang adeleautogroup/db; do
             if ! grep -q "^${required}" /tmp/release.list; then
               echo "FEHLT im Release-Artefakt: $required"
               exit 1
@@ -263,7 +259,7 @@ jobs:
       - name: Set up PHP with a coverage driver
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.1'
+          php-version: '8.2'
           extensions: pgsql, zip, gd, xmlrpc, soap, intl
           # pcov is enough for line coverage and far faster than xdebug.
           coverage: pcov
@@ -279,9 +275,7 @@ jobs:
 
       - name: Install Moodle and the plugin ecosystem
         run: |
-          moodle-plugin-ci add-plugin {{GITHUBUSER}}/moodle-{{COMPONENT}}
-          moodle-plugin-ci add-plugin {{GITHUBUSER}}/moodle-{{COMPONENT}}
-          moodle-plugin-ci add-plugin {{GITHUBUSER}}/moodle-{{COMPONENT}}
+          OWNER="${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}"; REF="${{ github.head_ref || github.ref_name }}"; for sib in local mod enrol; do url="https://github.com/$OWNER/moodle-${sib}_adele.git"; br=main; git ls-remote --exit-code --heads "$url" "$REF" >/dev/null 2>&1 && br="$REF"; echo "companion ${sib}_adele: $OWNER@$br"; moodle-plugin-ci add-plugin --branch "$br" "$OWNER/moodle-${sib}_adele"; done
           moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
         env:
           DB: pgsql
@@ -305,7 +299,7 @@ jobs:
             exit 1
           fi
           echo "Report: $report"
-          # The gate measures THIS plugin only. Counting every path containing '{{PLUGINNAME}}' would
+          # The gate measures THIS plugin only. Counting every path containing 'adeleautogroup' would
           # also include the three sibling plugins that are installed alongside but whose tests do
           # not run here - that produced a meaningless 0.5% and made the gate useless.
           php plugin/tools/coverage_gate.php "$report" "$COVERAGE_FLOOR"

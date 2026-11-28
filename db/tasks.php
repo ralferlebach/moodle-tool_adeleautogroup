@@ -15,15 +15,24 @@
 // along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * English strings for {{COMPONENT}}.
+ * Scheduled tasks of tool_adeleautogroup.
  *
- * @package    {{COMPONENT}}
- * @copyright  {{YEAR}} {{AUTHOR}}
+ * @package    tool_adeleautogroup
+ * @copyright  2026 Ralf Erlebach
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
 defined('MOODLE_INTERNAL') || die();
 
-// Keep the keys in alphabetical order: moodle.Files.LangFilesOrdering enforces it.
-$string['pluginname'] = '{{PLUGINTITLE}}';
-$string['privacy:metadata'] = 'The {{PLUGINTITLE}} plugin does not store any personal data.';
+$tasks = [
+    [
+        // The safety net, every 15 minutes (adjustable in the task settings).
+        'classname' => '\tool_adeleautogroup\task\sweep',
+        'blocking' => 0,
+        'minute' => '*/15',
+        'hour' => '*',
+        'day' => '*',
+        'month' => '*',
+        'dayofweek' => '*',
+    ],
+];

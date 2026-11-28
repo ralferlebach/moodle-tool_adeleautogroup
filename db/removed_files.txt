@@ -5,3 +5,14 @@
 # affected, which is why this file is excluded from the release archive.
 #
 # The stale-files CI job fails while any of these paths still exists.
+.github/workflows/load-jmeter.yml
+.github/workflows/load-k6.yml
+init_plugin.py
+lang/de/{{PLUGINNAME}}.php
+lang/en/{{PLUGINNAME}}.php
+tests/behat/{{PLUGINNAME}}.feature
+tests/load/README.md
+tests/load/seed_large.php
+tests/load/{{PLUGINNAME}}-capacity-race.js
+tests/load/{{PLUGINNAME}}-read-endpoints.jmx
+tests/load/{{PLUGINNAME}}-read-endpoints.js

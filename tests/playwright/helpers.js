@@ -16,7 +16,7 @@
  */
 
 /*
- * Shared helpers for the {{PLUGINTITLE}} browser suites.
+ * Shared helpers for the ADELE AutoGroup browser suites.
  *
  * Each plugin carries its own copy: a Moodle plugin repository has to stand on its own, and a
  * shared package would tie the four repositories together at test level as well.
@@ -115,7 +115,10 @@ async function open(page, url) {
   await page.waitForLoadState('domcontentloaded');
   expect(response, `No response for ${url}`).not.toBeNull();
   expect(response.status(), `Unexpected HTTP status for ${url}`).toBe(200);
-  await expect(page.locator('body')).not.toContainText(/Coding error|Exception|Debug info/i);
+  // Moodle's error page, not the word "exception": the tool's own page has a section called
+  // "Manual exceptions", which a bare /Exception/ pattern took for an error.
+  await expect(page.locator('.errorbox, [data-rel="fatalerror"]')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(/Coding error detected|Debug info:|Stack trace:/);
 }
 
 /**

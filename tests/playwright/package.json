@@ -1,15 +1,15 @@
 {
-  "name": "{{COMPONENT}}-playwright",
+  "name": "tool_adeleautogroup-playwright",
   "version": "1.0.0",
   "private": true,
-  "description": "Browser smoke tests for {{COMPONENT}} against a live Moodle site.",
+  "description": "Browser smoke tests for tool_adeleautogroup against a live Moodle site.",
   "scripts": {
     "test": "playwright test",
     "install-browsers": "playwright install --with-deps chromium",
     "test:a11y": "playwright test accessibility.spec.js"
   },
   "devDependencies": {
-    "@playwright/test": "^1.47.0",
+    "@playwright/test": "1.49.1",
     "@axe-core/playwright": "^4.10.0"
   }
 }

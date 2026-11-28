@@ -1,12 +1,10 @@
-# Session end — {{COMPONENT}}
+# Session end — tool_adeleautogroup
 
 Before finishing:
 1. Create a new `docs/sessions/session-NNN.md`; never overwrite history.
-2. Record changed files, capabilities/entry points, API contracts used, tests and unresolved risks.
-3. Verify no direct domain-table writes were introduced.
-4. Verify every mutation is POST + sesskey + command-specific capability.
-5. Run `make check` and relevant PHPUnit/Behat tests; record skips honestly.
-6. Update blueprint/backlog when a public auth/enrol API contract changed.
-7. Build and inspect the work ZIP.
-
-Access-key diagnostics may show only required/effective scope (none|system|course). Never request, log, render or export cleartext/hash values.
+2. Record changed files, API contracts used, tests run (both databases) and open risks.
+3. Verify no write to another plugin's or a core table was introduced.
+4. Verify every change is POST + sesskey + both capabilities.
+5. Run `make check`, PHPUnit on MariaDB and PostgreSQL, Behat and Playwright; record skips honestly.
+6. Update `docs/testabdeckung.md` and `docs/architektur.md` when behaviour changed.
+7. Build the ZIP from the repository state and compare it with the repository.

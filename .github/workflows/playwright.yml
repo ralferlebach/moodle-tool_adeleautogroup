@@ -1,4 +1,4 @@
-name: Playwright collaboration
+name: Playwright (ADELE AutoGroup)
 
 # Browser/collaboration tests (AP5). These need a live Moodle site, so they run
 # separately from the moodle-plugin-ci static pipeline. Manual and scheduled by
@@ -64,31 +64,32 @@ jobs:
           # SIBLING_REF pins the ref the siblings are taken from; it defaults to the branch this
           # workflow runs on, so a run always tests one coherent state.
           SIBLING_REF="${SIBLING_REF:-$GITHUB_REF_NAME}"
-          echo "Geschwister-Plugins von Ref: $SIBLING_REF"
+          OWNER="${GITHUB_REPOSITORY_OWNER}"
+          echo "ADELE-Plugins von $OWNER, Ref: $SIBLING_REF (sonst main)"
 
           install_plugin () {
             local sib="$1" dest="$2" src="/tmp/src_$1"
             rm -rf "$src" "moodle/$dest"
             git clone --depth 1 --branch "$SIBLING_REF" \
-              "https://github.com/{{GITHUBUSER}}/moodle-${sib}_{{PLUGINNAME}}.git" "$src" \
-              || git clone --depth 1 \
-                 "https://github.com/{{GITHUBUSER}}/moodle-${sib}_{{PLUGINNAME}}.git" "$src"
+              "https://github.com/$OWNER/moodle-${sib}_adele.git" "$src" \
+              || git clone --depth 1 --branch main \
+                 "https://github.com/$OWNER/moodle-${sib}_adele.git" "$src"
             mkdir -p "$(dirname "moodle/$dest")"
             cp -a "$src" "moodle/$dest"
             rm -rf "moodle/$dest/.git"
           }
 
           # The plugin under test comes from this checkout, never from a clone.
-          rm -rf "moodle/{{PLUGINPATH}}"
-          mkdir -p "$(dirname "moodle/{{PLUGINPATH}}")"
-          cp -a plugin "moodle/{{PLUGINPATH}}"
-          rm -rf "moodle/{{PLUGINPATH}}/.git"
+          rm -rf "moodle/admin/tool/adeleautogroup"
+          mkdir -p "$(dirname "moodle/admin/tool/adeleautogroup")"
+          cp -a plugin "moodle/admin/tool/adeleautogroup"
+          rm -rf "moodle/admin/tool/adeleautogroup/.git"
 
-          # The four plugins declare each other as dependencies (auth <-> enrol is circular), so
-          # Moodle cannot be installed with only one of them present.
-          install_plugin auth {{PLUGINPATH}}
-          install_plugin mod {{PLUGINPATH}}
-          install_plugin tool {{PLUGINPATH}}
+          # version.php requires local_adele, mod_adele and enrol_adele: without them Moodle
+          # refuses to install the tool.
+          install_plugin local local/adele
+          install_plugin mod mod/adele
+          install_plugin enrol enrol/adele
 
       - name: Verify a clean plugin layout
         run: |
@@ -96,7 +97,7 @@ jobs:
           # was copied into an existing plugin directory, in which case the tested ecosystem is not
           # the one this workflow claims to test.
           rc=0
-          for dest in {{PLUGINPATH}} {{PLUGINPATH}} {{PLUGINPATH}} {{PLUGINPATH}}; do
+          for dest in admin/tool/adeleautogroup local/adele mod/adele enrol/adele; do
             count=$(find "moodle/$dest" -name version.php | wc -l)
             if [ "$count" -ne 1 ]; then
               echo "moodle/$dest enthaelt $count version.php (erwartet: genau 1)"
@@ -139,23 +140,25 @@ jobs:
       - name: Seed collaboration fixture
         run: |
           cd moodle
-          php {{PLUGINPATH}}/tests/playwright/seed.php > /tmp/{{PLUGINNAME}}-seed.env
+          php admin/tool/adeleautogroup/tests/playwright/seed.php > /tmp/adeleautogroup-seed.env
           echo "Seeded variables:"
-          sed -n "s/^export \([A-Z_][A-Z_]*\)=.*/  \1/p" /tmp/{{PLUGINNAME}}-seed.env
+          sed -n "s/^export \([A-Z_][A-Z_]*\)=.*/  \1/p" /tmp/adeleautogroup-seed.env
           sed -n "s/^export \([A-Z_][A-Z_]*\)='\(.*\)'$/\1=\2/p" \
-            /tmp/{{PLUGINNAME}}-seed.env >> "$GITHUB_ENV"
+            /tmp/adeleautogroup-seed.env >> "$GITHUB_ENV"
 
       - name: Install Playwright and browsers
         run: |
-          cd moodle/{{PLUGINPATH}}/tests/playwright
+          cd moodle/admin/tool/adeleautogroup/tests/playwright
           npm ci
           npx playwright install --with-deps chromium
 
       - name: Run Playwright tests
         env:
-          FLEXACCESS_BASE_URL: ${{ env.MOODLE_WWWROOT }}
+          ADELEAUTOGROUP_BASE_URL: ${{ env.MOODLE_WWWROOT }}
+          ADELEAUTOGROUP_ADMIN_USER: admin
+          ADELEAUTOGROUP_ADMIN_PASS: Admin!23
         run: |
-          cd moodle/{{PLUGINPATH}}/tests/playwright
+          cd moodle/admin/tool/adeleautogroup/tests/playwright
           # The web server runs inside THIS step. A server started in an earlier step does not
           # reliably survive into the next one, which surfaced as a browser run against a target
           # that had already gone away.
@@ -190,7 +193,7 @@ jobs:
       - name: Collect the failed tests only
         if: failure()
         run: |
-          src="moodle/{{PLUGINPATH}}/tests/playwright/test-results"
+          src="moodle/admin/tool/adeleautogroup/tests/playwright/test-results"
           dest="$RUNNER_TEMP/playwright-failures"
           rm -rf "$dest"
           mkdir -p "$dest"
@@ -202,7 +205,6 @@ jobs:
             found=1
           done < <(find "$src" -name error-context.md 2>/dev/null)
           if [ "$found" = "1" ]; then
-            find "$dest" -name '*.webm' -delete
             echo "Fehlerhafte Tests eingesammelt:"
             ls -1 "$dest"
           else
@@ -241,7 +243,7 @@ jobs:
         with:
           name: playwright-report-with-videos
           path: |
-            moodle/{{PLUGINPATH}}/tests/playwright/playwright-report
-            moodle/{{PLUGINPATH}}/tests/playwright/test-results
+            moodle/admin/tool/adeleautogroup/tests/playwright/playwright-report
+            moodle/admin/tool/adeleautogroup/tests/playwright/test-results
           retention-days: 7
           if-no-files-found: ignore

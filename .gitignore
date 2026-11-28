@@ -10,7 +10,7 @@ desktop.ini
 *.iml
 *.iws
 
-# Node (only if browser/load harnesses are added later)
+# Node (browser tests)
 node_modules/
 npm-debug.log*
 
@@ -41,9 +41,6 @@ behatfaildumps/
 .env
 .env.local
 
-# Load-test downloads and run artefacts (harness itself is versioned)
-tests/load/apache-jmeter-*/
-tests/load/k6
-tests/load/*.tgz
-tests/load/*.jtl
-tests/load/.load-env
+# Playwright run artefacts
+tests/playwright/test-results/
+tests/playwright/playwright-report/
