@@ -44,3 +44,4 @@ behatfaildumps/
 # Playwright run artefacts
 tests/playwright/test-results/
 tests/playwright/playwright-report/
+tests/playwright/results.json

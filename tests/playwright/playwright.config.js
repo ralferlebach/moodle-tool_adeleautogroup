@@ -41,5 +41,7 @@ module.exports = defineConfig({
     // A recording of the failing run makes a diagnosis possible without reproducing it locally.
     video: 'on',
   },
-  reporter: [['list'], ['html', { open: 'never' }]],
+  // results.json tells the workflow which videos belong to failed tests
+  // (support/keep-failed-videos.mjs).
+  reporter: [['list'], ['html', { open: 'never' }], ['json', { outputFile: 'results.json' }]],
 });

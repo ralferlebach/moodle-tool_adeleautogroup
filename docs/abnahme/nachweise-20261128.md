@@ -6,14 +6,14 @@ Alle Läufe lokal; GitHub-CI steht aus (Push durch den Nutzer).
 
 | Prüfung | Ergebnis | Nachweis (`adeleautogroup-0.1.0-nachweise.zip`) |
 |---|---|---|
-| Preflight (`tools/ci_preflight.py`, Branches development und main) | grün; Gegenprobe: Template-Commit P2 rot, erste Lieferung P5 rot (main → ADELE main 2026100728) | `lokal/preflight-gegenprobe.txt` |
+| Preflight (`tools/ci_preflight.py` P1–P9, Branches development und main) | grün; Gegenproben: Template-Commit P2 rot, erste Lieferung P5 rot, main 8593e22 P8/P9 rot | `lokal/preflight-gegenprobe.txt`, `lokal/preflight-P8-P9-gegenprobe.txt` |
 | Gate: moodle-plugin-ci 4.5.13 frisch, phplint, codechecker `--max-warnings 0`, phpdoc `--max-warnings 0`, validate, savepoints | grün (phpmd 39 Hinweise, in der CI nicht blockierend; phpcpd 0) | `gate/ci_gate_tool-2026112800.log` |
 | PHPUnit Tool, PostgreSQL | 43 Tests, 257 Assertions, grün | `phpunit/tool-pgsql.log` |
 | PHPUnit Tool, MariaDB | 43 Tests, 257 Assertions, grün | `phpunit/tool-mariadb.log` |
 | T18 mit 2.000 Personen (PostgreSQL) | grün; no-op 34–50 Lesen, 1 Schreiben | `phpunit/T18-performance-pgsql-mit-2000.log` |
 | T20: ADELE-Suiten mit installiertem Tool, beide DBs | local 516, mod 149, enrol 75, Release-Gruppe 70 – alle grün | `phpunit/T20-*` |
 | Behat ohne JavaScript | 3 Szenarien, 30 Schritte, grün | `behat/behat-ohne-js-2026112800.log` |
-| Playwright (Chromium, frischer Seed) | 8/8 grün, Videos aller Tests | `e2e/` |
+| Playwright mit CI-Eingabe (Variablen nur über die Übertragungszeile des Workflows, `env -i`) | 8/8 grün, 14/14 Variablen, Videos aller Tests; Gegenprobe mit Workflow 8593e22: 10/14, Test 6 rot wie in Lauf 124859891677 | `e2e/`, `lokal/e2e-gegenprobe-workflow-8593e22.txt` |
 | Gegenproben M1–M4 | jede Variante macht die Suite rot | `lokal/gegenproben-M1-M4.txt` |
 | Sperrkonkurrenz zwei Prozesse | zweiter Lauf: `locktimeout`, keine Änderung; danach normal | `lokal/lock_check.txt` |
 | Deinstallation/Neuinstallation | eigene Tabellen weg, Gruppen und markierte Mitgliedschaften bleiben und sind von Hand entfernbar; nach Neuinstallation kein Kurs aktiv | `lokal/uninstall_check.txt` |

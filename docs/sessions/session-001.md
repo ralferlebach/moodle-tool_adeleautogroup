@@ -42,6 +42,13 @@ enrol `bb72744`).
 - Release gate der ADELE-Plugins (Läufe 124786856802, 124786949585, 124787005615): `mysql:8.4` mit
   `MYSQL_USER: 'root'` startete nicht. In local, mod, enrol behoben (Version unverändert).
 
+## Nachtrag CI (28.11.2026, 16 Uhr)
+
+- Lauf 124859891677 (Playwright, main 8593e22): 14 Seed-Variablen ausgegeben, 10 übertragen –
+  Test 6 rot, 7/8 nicht gelaufen; Fehlerbündel nur Serverlog. Lokal unbemerkt, weil die Seed-Ausgabe
+  gesourct statt über die Workflow-Zeile übertragen wurde. Lokal mit dem alten Workflow genau
+  reproduziert (`run_tool_e2e_ci.sh`), behoben, 8/8 grün mit CI-Eingabe.
+
 ## Offen
 
 - Inverse Lese-API in local_adele (Issue-Entwurf `issues/local_adele-issue-inverse-node-course-api.md`).

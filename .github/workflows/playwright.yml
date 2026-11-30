@@ -125,16 +125,28 @@ jobs:
       # browser hits it.
       # seed.php prints shell "export KEY='value'" lines so it can be sourced
       # locally. $GITHUB_ENV expects bare KEY=value, so strip the "export "
-      # prefix and the surrounding quotes — otherwise every variable is lost and
-      # support/env.ts throws on the first required one.
+      # prefix and the surrounding quotes.
       - name: Seed collaboration fixture
         run: |
           cd moodle
           php admin/tool/adeleautogroup/tests/playwright/seed.php > /tmp/adeleautogroup-seed.env
           echo "Seeded variables:"
-          sed -n "s/^export \([A-Z_][A-Z_]*\)=.*/  \1/p" /tmp/adeleautogroup-seed.env
-          sed -n "s/^export \([A-Z_][A-Z_]*\)='\(.*\)'$/\1=\2/p" \
+          # [A-Z0-9_], not [A-Z_]: the group variables carry digits (ADELEAUTOGROUP_G1_ID). The
+          # template's [A-Z_] dropped them silently - the step was green, the variables never reached
+          # the job, and the first journey failed with "selectOption: options[0]: expected object,
+          # got undefined" (run 124859891677, 28.11.2026). The same rule as in the ADELE plugins.
+          sed -n "s/^export \([A-Z_][A-Z0-9_]*\)=.*/  \1/p" /tmp/adeleautogroup-seed.env
+          sed -n "s/^export \([A-Z_][A-Z0-9_]*\)='\(.*\)'$/\1=\2/p" \
             /tmp/adeleautogroup-seed.env >> "$GITHUB_ENV"
+          # And fail loudly if a printed variable did not survive the transfer.
+          printed=$(grep -c "^export [A-Z_][A-Z0-9_]*=" /tmp/adeleautogroup-seed.env)
+          transferred=$(sed -n "s/^export \([A-Z_][A-Z0-9_]*\)='\(.*\)'$/\1/p" \
+            /tmp/adeleautogroup-seed.env | wc -l)
+          if [ "$printed" != "$transferred" ]; then
+            echo "Seed printed $printed variables, only $transferred were transferred."
+            grep "^export " /tmp/adeleautogroup-seed.env | grep -v "^export [A-Z_][A-Z0-9_]*='.*'$" || true
+            exit 1
+          fi
 
       - name: Install Playwright and browsers
         run: |
@@ -166,74 +178,50 @@ jobs:
             tail -50 /tmp/moodle-server.log
             exit 1
           fi
-          npm test
+          # Teed into a file, so the failure bundle names the failing test and its assertion.
+          set -o pipefail
+          npm test 2>&1 | tee /tmp/playwright-run.log
 
       - name: Show the tail of the server log on failure
         if: failure()
         run: tail -100 /tmp/moodle-server.log || true
 
-      # Two mutually exclusive artefacts, chosen by outcome.
-      #
-      # Green: the full report including videos - it documents the intended journey and its
-      # screenshots are reused as illustrations.
-      #
-      # Red: only the directories of the tests that actually failed, and without videos. Playwright
-      # keeps a directory per test, so a failed run's evidence is a small subset of a report that
-      # otherwise runs to tens of megabytes.
-      - name: Collect the failed tests only
+      # The failure bundle: the run output (it names the failing test and the assertion), everything
+      # Playwright produced and the server log. The template collected only directories containing
+      # error-context.md - Playwright 1.49 writes none, and run 124859891677 delivered nothing but a
+      # server log. Same approach as the ADELE plugins.
+      - name: Collect the failure bundle
         if: failure()
         run: |
-          src="moodle/admin/tool/adeleautogroup/tests/playwright/test-results"
+          src="moodle/admin/tool/adeleautogroup/tests/playwright"
           dest="$RUNNER_TEMP/playwright-failures"
-          rm -rf "$dest"
-          mkdir -p "$dest"
-          found=0
-          # error-context.md is written for failures only, so its presence marks the directory.
-          while IFS= read -r ctx; do
-            dir=$(dirname "$ctx")
-            cp -a "$dir" "$dest/"
-            found=1
-          done < <(find "$src" -name error-context.md 2>/dev/null)
-          if [ "$found" = "1" ]; then
-            echo "Fehlerhafte Tests eingesammelt:"
-            ls -1 "$dest"
-          else
-            echo "Keine Fehlerverzeichnisse gefunden."
-          fi
+          rm -rf "$dest"; mkdir -p "$dest"
+          [ -s /tmp/playwright-run.log ] && cp /tmp/playwright-run.log "$dest/playwright-run.log"
+          [ -s /tmp/adeleautogroup-seed.env ] && sed "s/^\(export [A-Z0-9_]*PASS\)=.*/\1=<removed>/" \
+            /tmp/adeleautogroup-seed.env > "$dest/seed.env.txt"
+          [ -s /tmp/moodle-server.log ] && gzip -c /tmp/moodle-server.log > "$dest/moodle-server.log.gz"
+          echo "Eingesammelt:"; ls -1 "$dest"
 
-      # The complete log goes into the failure bundle rather than the job output: a request log of
-      # a full browser run is long, and only its end is readable inline. It is compressed because
-      # such logs grow quickly - on a larger project far beyond what is comfortable to download.
-      #
-      # Placed AFTER the collecting step, which clears the directory first.
-      - name: Add the server log to the failure bundle
+      # Videos (decision 2026-11-22): a red run keeps only those of the failed tests (results.json from
+      # the JSON reporter), a green run keeps all of them.
+      - name: Keep the videos of the failed tests only
         if: failure()
         run: |
-          dest="$RUNNER_TEMP/playwright-failures"
-          mkdir -p "$dest"
-          if [ -s /tmp/moodle-server.log ]; then
-            gzip -c /tmp/moodle-server.log > "$dest/moodle-server.log.gz"
-            echo "Serverlog beigelegt ($(du -h /tmp/moodle-server.log | cut -f1) unkomprimiert)."
-          else
-            echo "Kein Serverlog vorhanden."
-          fi
+          dir="moodle/admin/tool/adeleautogroup/tests/playwright"
+          node "$dir/support/keep-failed-videos.mjs" \
+            "$dir/results.json" "$dir/playwright-report" "$dir/test-results" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload failures only
-        if: failure()
+      # ONE artefact, always: passed, failed or cancelled.
+      - name: Upload report with videos
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-failures
-          path: ${{ runner.temp }}/playwright-failures
-          retention-days: 7
-          if-no-files-found: ignore
-
-      - name: Upload full report with videos
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-with-videos
+          name: playwright-report-tool_adeleautogroup-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             moodle/admin/tool/adeleautogroup/tests/playwright/playwright-report
             moodle/admin/tool/adeleautogroup/tests/playwright/test-results
-          retention-days: 7
-          if-no-files-found: ignore
+            moodle/admin/tool/adeleautogroup/tests/playwright/results.json
+            ${{ runner.temp }}/playwright-failures
+          retention-days: 14
+          if-no-files-found: warn

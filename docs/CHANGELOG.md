@@ -1,6 +1,15 @@
 # Changelog – tool_adeleautogroup
 
-## 0.1.0-dev (2026112800) – 28.11.2026, Nachlieferung CI (Version unverändert)
+## 0.1.0-dev (2026112800) – 28.11.2026, zweite Nachlieferung CI (Version unverändert)
+
+- Playwright-Workflow (Lauf 124859891677): Seed-Variablen mit Ziffern (`ADELEAUTOGROUP_G1_ID` …)
+  gingen bei der Übertragung nach `$GITHUB_ENV` verloren (Muster `[A-Z_]`); jetzt `[A-Z0-9_]` und
+  Abbruch, wenn nicht alle ausgegebenen Variablen ankommen.
+- Fehlerbündel: Laufausgabe, Seed (ohne Passwort), Serverlog, Report und Videos der fehlgeschlagenen
+  Tests (`tests/playwright/support/keep-failed-videos.mjs`, JSON-Reporter `results.json`); ein
+  Artefakt in jedem Fall. Vorher suchte es nach `error-context.md`, das Playwright 1.49 nicht schreibt.
+- Preflight P8 (Seed-Variablen erreichen den Job) und P9 (Fehlerbündel).
+
 
 - Begleit-Plugins in allen Workflows über `.github/scripts/adele-companions.sh`: je Plugin der erste
   Branch aus gleichnamig, `development`, `main`, der die Version aus `version.php` erreicht. Vorher
