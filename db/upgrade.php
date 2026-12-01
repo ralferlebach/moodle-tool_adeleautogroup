@@ -64,5 +64,28 @@ function xmldb_tool_adeleautogroup_upgrade($oldversion) {
     //
     // Never declare DEFAULT="" on a CHAR NOT NULL column: XMLDB emits a debugging message for it,
     // and moodle-plugin-ci treats any debugging message during PHPUnit initialisation as a failure.
+    if ($oldversion < 2026120101) {
+        // Re-audit 01.12.2026, AG-03/AG-05: ownership by the identity of the membership row the tool
+        // added (gmid); sources of unknown history marked (E1); a hold bound to the enrolments it
+        // was made for (ueids).
+        $table = new xmldb_table('tool_adeleautogroup_member');
+        $field = new xmldb_field('gmid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'phase');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        $table = new xmldb_table('tool_adeleautogroup_source');
+        $field = new xmldb_field('legacy', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'hostid');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        $table = new xmldb_table('tool_adeleautogroup_hold');
+        $field = new xmldb_field('ueids', XMLDB_TYPE_TEXT, null, null, null, null, null, 'userid');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        \tool_adeleautogroup\local\migration::to_2026120101();
+        upgrade_plugin_savepoint(true, 2026120101, 'tool', 'adeleautogroup');
+    }
+
     return true;
 }

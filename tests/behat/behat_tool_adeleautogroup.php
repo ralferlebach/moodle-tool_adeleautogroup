@@ -51,4 +51,40 @@ class behat_tool_adeleautogroup extends behat_base {
         }
         throw new Exception("Unrecognised tool_adeleautogroup page type '{$type}'.");
     }
+
+    // phpcs:disable moodle.Files.LineLength.TooLong -- Behat step patterns are one line.
+    /**
+     * An ADELE learning path whose only node is a course, embedded in a host course - built with
+     * the fixture every test level of the tool uses (tests/fixtures/adele_world.php).
+     *
+     * @Given /^the ADELE learning path "(?P<name_string>(?:[^"]|\\")*)" has the node course "(?P<node_string>(?:[^"]|\\")*)" and is embedded in "(?P<host_string>(?:[^"]|\\")*)"$/
+     * @param string $name Path name.
+     * @param string $node Shortname of the node course.
+     * @param string $host Shortname of the host course.
+     * @return void
+     */
+    public function the_adele_learning_path_has_node_course_and_is_embedded_in(string $name, string $node, string $host): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/admin/tool/adeleautogroup/tests/fixtures/adele_world.php');
+        $lpid = \tool_adeleautogroup_adele_world::path([$this->get_course_id($node)], $name);
+        \tool_adeleautogroup_adele_world::embed($lpid, $this->get_course_id($host));
+    }
+    // phpcs:enable moodle.Files.LineLength.TooLong
+
+    /**
+     * A user takes part in an ADELE learning path: a student of the host course with every node
+     * accessible; enrol_adele's own reconciliation enrols them in the node course.
+     *
+     * @Given /^"(?P<user_string>(?:[^"]|\\")*)" takes part in the ADELE learning path "(?P<name_string>(?:[^"]|\\")*)"$/
+     * @param string $username User name.
+     * @param string $name Path name.
+     * @return void
+     */
+    public function takes_part_in_the_adele_learning_path(string $username, string $name): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/admin/tool/adeleautogroup/tests/fixtures/adele_world.php');
+        $lpid = (int) $DB->get_field('local_adele_learning_paths', 'id', ['name' => $name], MUST_EXIST);
+        $userid = (int) $DB->get_field('user', 'id', ['username' => $username], MUST_EXIST);
+        \tool_adeleautogroup_adele_world::grant($lpid, $userid);
+    }
 }

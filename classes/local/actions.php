@@ -34,10 +34,10 @@ use tool_adeleautogroup\task\reconcile_course;
 class actions {
     /** @var string[] The actions there are. */
     const ACTIONS = ['activate', 'deactivate', 'runnow', 'togglerule', 'deleterule', 'resetexception',
-        'toggletargetrole', 'togglehostrole'];
+        'toggletargetrole', 'togglehostrole', 'reviewlegacy'];
 
     /** @var string[] The actions that need an explicit confirmation. */
-    const CONFIRM = ['activate', 'deactivate', 'deleterule', 'resetexception'];
+    const CONFIRM = ['activate', 'deactivate', 'deleterule', 'resetexception', 'reviewlegacy'];
 
     /**
      * Carry out an action.
@@ -102,6 +102,11 @@ class actions {
                 }
                 self::requeue($courseid);
                 return get_string('changessaved');
+            case 'reviewlegacy':
+                // E1: sources of unknown history are kept until a teacher asks for this review.
+                $counts = course_config::change($courseid, fn() => (new reconciler())->review_legacy($courseid));
+                self::requeue($courseid);
+                return get_string('legacyreviewed', 'tool_adeleautogroup', (object) $counts);
             case 'resetexception':
                 course_config::change($courseid, function () use ($DB, $courseid, $params) {
                     // Read under the lock: only an exception of this course that is still one.

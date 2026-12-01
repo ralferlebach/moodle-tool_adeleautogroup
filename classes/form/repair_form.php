@@ -82,6 +82,10 @@ class repair_form extends \moodleform {
             if (
                 !$group || (int) $group->courseid !== (int) $target->courseid
                     || targets::group_taken_by_other_target((int) $target->courseid, (int) $group->id, $target->mapkey)
+                    || (targets::is_existing($target) && $GLOBALS['DB']->record_exists(
+                        'tool_adeleautogroup_target',
+                        ['courseid' => $target->courseid, 'mapkey' => 'g:' . (int) $group->id]
+                    ))
             ) {
                 $errors['groupid'] = get_string('error_group', 'tool_adeleautogroup');
             }

@@ -237,8 +237,14 @@ class targets {
         if (
             !$group || (int) $group->courseid !== (int) $target->courseid
                 || self::group_taken_by_other_target((int) $target->courseid, $groupid, $target->mapkey)
+                || (self::is_existing($target) && $DB->record_exists(self::TABLE, ['courseid' => $target->courseid,
+                    'mapkey' => 'g:' . $groupid]))
         ) {
             throw new \moodle_exception('error_group', 'tool_adeleautogroup');
+        }
+        if (self::is_existing($target)) {
+            self::repoint($target, $groupid, 'linked');
+            return;
         }
         $DB->update_record(self::TABLE, (object) [
             'id' => $target->id, 'groupid' => $groupid, 'status' => self::OK, 'origin' => 'linked', 'timemodified' => time(),
@@ -247,7 +253,9 @@ class targets {
     }
 
     /**
-     * Resolve a conflict or repair a missing target: create a new group with a free name.
+     * Resolve a conflict or repair a missing target: create a new group with a free name. The new
+     * group goes into the grouping the rule names now; if that grouping is gone, the repair is
+     * refused until the rule says what is wanted (no group silently without its grouping).
      *
      * @param \stdClass $target The target record.
      * @param string $name The name wanted; made unique in the course.
@@ -255,9 +263,74 @@ class targets {
      */
     public static function recreate(\stdClass $target, string $name): void {
         self::assert_needs_repair($target);
-        $spec = (object) ['groupingid' => (int) $target->groupingid, 'lpid' => $target->lpid, 'hostid' => $target->hostid];
+        $spec = self::current_spec($target);
+        $groupingid = (int) ($spec->groupingid ?? 0);
+        if ($groupingid && !groups_get_grouping($groupingid)) {
+            throw new \moodle_exception('repair_groupingmissing', 'tool_adeleautogroup');
+        }
+        $name = names::unique((int) $target->courseid, $name);
+        if (self::is_existing($target)) {
+            $groupid = groups_create_group((object) ['courseid' => (int) $target->courseid, 'name' => $name,
+                'enablemessaging' => 0]);
+            self::repoint($target, (int) $groupid, 'created');
+            return;
+        }
         self::forget_members($target);
-        self::create_group((int) $target->courseid, $target->mapkey, $spec, names::unique((int) $target->courseid, $name));
+        self::create_group((int) $target->courseid, $target->mapkey, (object) ['groupingid' => $groupingid,
+            'lpid' => $target->lpid, 'hostid' => $target->hostid], $name);
+    }
+
+    /**
+     * Whether a target is the group of existing-group rules ("g:<groupid>").
+     *
+     * @param \stdClass $target The target record.
+     * @return bool
+     */
+    public static function is_existing(\stdClass $target): bool {
+        return strpos((string) $target->mapkey, 'g:') === 0;
+    }
+
+    /**
+     * The spec the rules of the course give a target now, or null when no enabled rule does.
+     *
+     * @param \stdClass $target The target record.
+     * @return \stdClass|null
+     */
+    public static function current_spec(\stdClass $target): ?\stdClass {
+        $courseid = (int) $target->courseid;
+        $structure = structure::discover($courseid, course_config::get_or_default($courseid), new adele_adapter());
+        $specs = resolver::resolve(rules::get_rules($courseid, true), $structure);
+        return $specs[$target->mapkey] ?? null;
+    }
+
+    /**
+     * Repair the target of existing-group rules (re-audit 01.12.2026, P0-03): every rule of the
+     * course that named the lost group names the new one, and the target becomes the new group's
+     * ("g:<new>"). The old target and what it knew went with the old group; the next run starts
+     * new phases in the new group. Rules of other groups, manual memberships and exceptions of other
+     * targets are not touched.
+     *
+     * @param \stdClass $target The old target record (g:<old>).
+     * @param int $groupid The new group.
+     * @param string $origin linked or created.
+     * @return void
+     */
+    private static function repoint(\stdClass $target, int $groupid, string $origin): void {
+        global $DB;
+        $old = (int) substr((string) $target->mapkey, 2);
+        $transaction = $DB->start_delegated_transaction();
+        $DB->set_field_select(
+            'tool_adeleautogroup_rule',
+            'groupid',
+            $groupid,
+            "courseid = :courseid AND mode = 'existing' AND groupid = :old",
+            ['courseid' => (int) $target->courseid, 'old' => $old]
+        );
+        self::forget_members($target);
+        $DB->delete_records(self::TABLE, ['id' => $target->id]);
+        $spec = (object) ['lpid' => (int) $target->lpid, 'hostid' => (int) $target->hostid];
+        self::store((int) $target->courseid, 'g:' . $groupid, $spec, $groupid, $origin);
+        $transaction->allow_commit();
     }
 
     /**

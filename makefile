@@ -272,3 +272,4 @@ preflight:
 	@echo "=== CI preflight ==="
 	python3 -I $(PLUGIN_DIR)/tools/ci_preflight.py $(PLUGIN_DIR) --branch development --branch main \
 		$(if $(SIBLINGS),--siblings $(SIBLINGS),--skip-companions)
+	python3 -I $(PLUGIN_DIR)/tools/story_coverage.py $(PLUGIN_DIR)

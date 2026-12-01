@@ -13,7 +13,7 @@ Requirements
 
 * Moodle 4.5 (MOODLE_405_STABLE). No claim for Moodle 5.x (decision D08).
 * PHP 8.2 or 8.3. MariaDB or PostgreSQL.
-* `local_adele`, `mod_adele` and `enrol_adele` at version 2026120100 or newer (local_adele #20: inverse read API), `enrol_adele`
+* `local_adele`, `mod_adele` and `enrol_adele` at version 2026120101 or newer (local_adele #20: inverse read API with its node index), `enrol_adele`
   enabled. Without them, or with `enrol_adele` disabled, the tool changes nothing and says why.
 
 
@@ -59,9 +59,19 @@ The rules for keeping hands off:
 * **Remove** is off by default. When it is on, the tool removes only its own membership, only after
   the final unenrolment of every source. Suspension or expiry never removes.
 * Groups and groupings are **never deleted**. Renaming them is kept. A deleted group is not created
-  again: its target shows "Group missing" until a teacher repairs it.
+  again: its target shows "Group missing" until a teacher repairs it — by linking another group of
+  the course or by creating a new one. For a rule on an existing group the repair also makes the
+  rule name the new group. A new group goes into the grouping the rule names now; if that grouping
+  is gone, the repair is refused until the rule is fixed.
 * A name that is already taken blocks the target until a teacher links a group or picks a name.
 * Group messaging stays off; visibility and participation are Moodle's defaults.
+* Automatic groups per learning path carry the **learning path's name** (decision E3 of
+  01.12.2026), whatever the path's visibility in the target course; only hidden host courses are
+  masked. Rename such groups by hand if a path name must not be shown — renaming is kept.
+* After an upgrade from a build before 2026120101, sources stored by the earlier build are marked
+  as **legacy** (decision E1): they keep their phase, the course page shows a notice, and a
+  confirmed "Review legacy sources" keeps the ones that qualify now and drops the others. Nothing
+  is cleaned up automatically.
 
 
 Pages and capabilities
@@ -72,7 +82,8 @@ Pages and capabilities
 * Preview (`preview.php`) — the same reconciliation code with nothing written.
 * Site administration → Plugins → Admin tools → ADELE AutoGroup — name patterns, sweep budget, run
   retention, changes per run (`maxchanges`, default 1000), retention of ended records
-  (`ledgerretention`, days, default 365, 0 keeps them), and an overview of all configured courses
+  (`ledgerretention`, days, default 365, 0 keeps them), longest privacy hold (`holdmaxdays`, days,
+  default 365), and an overview of all configured courses
   (counts only).
 
 | Capability | Context | Default | Use |
@@ -82,7 +93,8 @@ Pages and capabilities
 | `tool/adeleautogroup:overview` | system | manager | site overview |
 
 Every change is a POST with sesskey; a link (GET) never changes anything. Activating, deactivating,
-deleting a rule, resetting an exception and repairing need an explicit confirmation; activating
+deleting a rule, resetting an exception, reviewing legacy sources and repairing need an explicit
+confirmation; activating
 needs it under the preview of the current configuration (a change since the preview refuses it)
 and at least one enabled, valid rule.
 
@@ -108,15 +120,17 @@ Privacy, backup, uninstall
 
 * Privacy provider: the tool's own membership and source records (per course), and the author of
   configuration changes. Group memberships belong to `core_group`. After a deletion the tool keeps a
-  *hold* (course, person, time) while the person still has an ADELE enrolment in the course: it
-  neither adds the person again nor takes over or removes the membership. The hold ends with the
-  last ADELE enrolment in the course.
+  *hold* (course, person, time, and the ids of the person's ADELE enrolments in the course): it
+  neither adds the person again nor takes over or removes the membership. The hold ends when none
+  of those enrolments exists any more (a later new enrolment is a new situation), at the latest
+  after `holdmaxdays` (decision E2). The deletion runs under the course lock; a run that planned
+  before it checks the hold again before it changes anything.
 * Backup/restore and course copy: the tool's configuration is not backed up; a restored or copied
   course is inactive and has no rules. Groups are restored by Moodle.
 * Uninstall removes the tool's tables only. Groups and memberships stay; memberships marked with
   the tool's component can still be removed by hand. After a reinstallation such markers are never
-  taken for the tool's own (a marker counts only if it was added after the tool's record), even
-  when an id is used again.
+  taken for the tool's own: a membership is the tool's only if its `groups_members` id is the one
+  the tool stored when it added it, even when an id is used again.
 
 
 Development
@@ -125,13 +139,17 @@ Development
 * PHPUnit: `vendor/bin/phpunit --testsuite tool_adeleautogroup_testsuite` (on both databases).
 * Behat: `--tags=@tool_adeleautogroup`.
 * Playwright: `tests/playwright/` — `eval "$(php seed.php)" && npx playwright test`.
-* Integration (the audit's evidence M01–M08, upgrade U01, lifecycle L01) on a disposable site:
+* Integration (the audit's evidence M01–M08, upgrades U01/U02, lifecycle L01, privacy race P01,
+  repair G01, query plan X01) on a disposable site:
   `tests/integration/run.sh` (see `tests/integration/README.md`); in CI: `integration.yml`.
 * Story coverage T01–T25: `tests/stories.json`, checked by `tools/story_coverage.py`.
 * `make check` runs the local quality gates.
-* Release: `release.yml` accepts a commit only with pinned companions (`.github/adele-pins.env`) and
-  green CI, Playwright and integration runs of exactly that commit; it builds the archive from git
-  and compares it byte for byte (`tests/integration/audit/AG_release_compare.sh`).
+* Release: `release.yml` accepts a commit only with pinned companions (`.github/adele-pins.env`)
+  whose versions are exactly the ones `version.php` requires, the story gate, and green CI,
+  Playwright (both databases, at least 19 tests, none skipped) and integration runs of exactly
+  that commit — checked job by job, including the PHP × database matrix and its PHPUnit and Behat
+  steps; it builds the archive from git and compares it byte for byte
+  (`tests/integration/audit/AG_release_compare.sh`).
 
 Specification and design: `docs/Lastenheft.md`, `docs/Pflichtenheft.md`, `docs/architektur.md`,
 `docs/testabdeckung.md`.

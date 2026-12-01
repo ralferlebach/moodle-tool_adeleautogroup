@@ -47,7 +47,7 @@ use local_adele\enrol_state;
  */
 class adele_adapter {
     /** @var int The ADELE build whose read API this adapter is written against (local_adele #20). */
-    const MIN_VERSION = 2026120100;
+    const MIN_VERSION = 2026120101;
 
     /** @var int How many ids go into one IN (...) list. */
     const CHUNK = 1000;
@@ -173,6 +173,34 @@ class adele_adapter {
             ['courseid' => $courseid, 'userid' => $userid, 'kt' => instance_manager::KIND_TARGET,
                 'kh' => instance_manager::KIND_HOST]
         );
+    }
+
+    /**
+     * The ADELE enrolments (target or host kind) of people in a course, in every state.
+     *
+     * @param int $courseid The course.
+     * @param int[] $userids The people.
+     * @return int[][] userid => ue ids, ascending
+     */
+    public function adele_ueids(int $courseid, array $userids): array {
+        global $DB;
+        $userids = array_values(array_unique(array_map('intval', $userids)));
+        $result = [];
+        foreach (array_chunk($userids, 1000) as $chunk) {
+            [$insql, $params] = $DB->get_in_or_equal($chunk, SQL_PARAMS_NAMED, 'u');
+            $params += ['courseid' => $courseid, 'kt' => instance_manager::KIND_TARGET, 'kh' => instance_manager::KIND_HOST];
+            $rs = $DB->get_recordset_sql(
+                "SELECT ue.id, ue.userid FROM {user_enrolments} ue JOIN {enrol} e ON e.id = ue.enrolid
+                  WHERE e.courseid = :courseid AND e.enrol = 'adele' AND e.customint2 IN (:kt, :kh) AND ue.userid {$insql}
+               ORDER BY ue.id",
+                $params
+            );
+            foreach ($rs as $row) {
+                $result[(int) $row->userid][] = (int) $row->id;
+            }
+            $rs->close();
+        }
+        return $result;
     }
 
     /**

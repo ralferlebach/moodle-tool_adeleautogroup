@@ -95,5 +95,9 @@ class sweep extends \core\task\scheduled_task {
         if ($expired) {
             mtrace("tool_adeleautogroup: {$expired} records of ended phases past the retention deleted");
         }
+        $holds = \tool_adeleautogroup\local\cleanup::expired_holds();
+        if ($holds) {
+            mtrace("tool_adeleautogroup: {$holds} privacy holds ended");
+        }
     }
 }

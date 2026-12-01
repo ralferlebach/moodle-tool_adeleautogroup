@@ -89,6 +89,48 @@ class cleanup {
     }
 
     /**
+     * Holds that have done their job (E2): a hold ends when none of the ADELE enrolments it was made
+     * for exists any more - a new enrolment is a new start (D04), even if it came before this check -
+     * or after holdmaxdays days (0 = no limit). Read in batches; for one course (a run) or all (the
+     * sweep, also for courses that are inactive or have no rule).
+     *
+     * @param int|null $courseid The course, null for all.
+     * @param int|null $now The time (tests).
+     * @return int How many holds ended.
+     */
+    public static function expired_holds(?int $courseid = null, ?int $now = null): int {
+        global $DB;
+        $holds = $DB->get_records(
+            'tool_adeleautogroup_hold',
+            $courseid ? ['courseid' => $courseid] : null,
+            'id',
+            'id, ueids, timecreated'
+        );
+        if (!$holds) {
+            return 0;
+        }
+        $days = (int) get_config('tool_adeleautogroup', 'holdmaxdays');
+        $limit = $days > 0 ? ($now ?? time()) - $days * DAYSECS : null;
+        $held = [];
+        foreach ($holds as $hold) {
+            $held[(int) $hold->id] = array_filter(array_map('intval', explode(',', (string) $hold->ueids)));
+        }
+        $exists = (new adele_adapter())->existing_enrolments(array_merge([], ...array_values($held)));
+        $ended = [];
+        foreach ($holds as $hold) {
+            $alive = array_filter($held[(int) $hold->id], fn($ueid) => isset($exists[$ueid]));
+            if (!$alive || ($limit !== null && (int) $hold->timecreated < $limit)) {
+                $ended[] = (int) $hold->id;
+            }
+        }
+        foreach (array_chunk($ended, adele_adapter::CHUNK) as $chunk) {
+            [$insql, $params] = $DB->get_in_or_equal($chunk);
+            $DB->delete_records_select('tool_adeleautogroup_hold', "id {$insql}", $params);
+        }
+        return count($ended);
+    }
+
+    /**
      * The person's records in one course (privacy deletion in a course context).
      *
      * @param int $courseid The course.

@@ -1,5 +1,10 @@
 # local_adele: öffentliche Lese-API „Lernpfade mit Kurs X als Knoten“
 
+**Status: umgesetzt in local_adele 2026120100 (#20)** – `enrol_state::get_learningpaths_with_node_course()`,
+`get_node_courseids_of_learningpath()`, `get_node_courseids_of_path()`, `get_host_embeddings_for_paths()`,
+`get_learningpath_names()`; mod_adele `host_policy::get_embeddings_for_paths()`. AutoGroup nutzt sie
+seit 2026120100 (`adele_adapter::MIN_VERSION`), der Tabellen-Lesezugriff ist entfernt.
+
 **Herkunft:** tool_adeleautogroup 0.1.0-dev (2026112800), Pflichtenheft v1.1 Abschnitt 2 und 2.2.
 **Art:** Feature (reine Lese-API), keine Verhaltensänderung in ADELE.
 

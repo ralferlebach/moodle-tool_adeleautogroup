@@ -16,6 +16,10 @@
 
 namespace tool_adeleautogroup;
 
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/fixtures/adele_world.php');
+
 use enrol_adele\local\instance_manager;
 use tool_adeleautogroup\local\course_config;
 use tool_adeleautogroup\local\reconciler;
@@ -55,24 +59,7 @@ abstract class autogroup_testcase extends \advanced_testcase {
      * @return int The learning path.
      */
     protected function path(array $nodecourseids, string $name = 'Pfad'): int {
-        global $DB;
-        $nodes = [];
-        foreach (array_values($nodecourseids) as $i => $courseid) {
-            $nodes[] = [
-                'id' => 'dndnode_' . ($i + 1),
-                'type' => 'courseNode',
-                'parentCourse' => $i === 0 ? ['starting_node'] : [],
-                'data' => ['course_node_id' => [(int) $courseid]],
-            ];
-        }
-        return (int) $DB->insert_record('local_adele_learning_paths', (object) [
-            'name' => $name,
-            'description' => '',
-            'timecreated' => time(),
-            'timemodified' => time(),
-            'createdby' => get_admin()->id,
-            'json' => json_encode(['tree' => ['nodes' => $nodes, 'edges' => []]]),
-        ]);
+        return \tool_adeleautogroup_adele_world::path($nodecourseids, $name);
     }
 
     /**
@@ -84,20 +71,7 @@ abstract class autogroup_testcase extends \advanced_testcase {
      * @return int The activity record.
      */
     protected function embed(int $lpid, int $hostid, string $participantslist = '1'): int {
-        global $DB;
-        return (int) $DB->insert_record('adele', (object) [
-            'course' => $hostid,
-            'name' => 'LP',
-            'intro' => '',
-            'introformat' => 1,
-            'learningpathid' => $lpid,
-            'participantslist' => $participantslist,
-            'hostenrolmentmode' => 'visible',
-            'userlist' => 1,
-            'view' => 1,
-            'timecreated' => time(),
-            'timemodified' => time(),
-        ]);
+        return \tool_adeleautogroup_adele_world::embed($lpid, $hostid, $participantslist);
     }
 
     /**
@@ -108,23 +82,7 @@ abstract class autogroup_testcase extends \advanced_testcase {
      * @return void
      */
     protected function grant(int $lpid, int $userid): void {
-        global $DB;
-        $lp = $DB->get_record('local_adele_learning_paths', ['id' => $lpid], '*', MUST_EXIST);
-        $json = json_decode($lp->json, true);
-        foreach ($json['tree']['nodes'] as $node) {
-            $json['user_path_relation'][$node['id']] = ['feedback' => ['status' => 'accessible']];
-        }
-        $existing = $DB->get_record('local_adele_path_user', ['learning_path_id' => $lpid, 'user_id' => $userid,
-            'status' => 'active']);
-        if ($existing) {
-            $DB->set_field('local_adele_path_user', 'json', json_encode($json), ['id' => $existing->id]);
-        } else {
-            $DB->insert_record('local_adele_path_user', (object) [
-                'user_id' => $userid, 'course_id' => 0, 'learning_path_id' => $lpid, 'status' => 'active',
-                'timecreated' => time(), 'timemodified' => time(), 'createdby' => $userid, 'json' => json_encode($json),
-            ]);
-        }
-        \enrol_adele\local\reconciler::reconcile_user($lpid, $userid);
+        \tool_adeleautogroup_adele_world::grant($lpid, $userid);
     }
 
     /**

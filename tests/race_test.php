@@ -114,7 +114,47 @@ final class race_test extends autogroup_testcase {
         $gm = $this->gm($userid);
         $this->assertNotNull($gm, 'The membership added by hand stays.');
         $this->assertEquals('', (string) $gm->component);
+        // The manual removal made the record an exception before the run's change; the run noticed
+        // and left the person to the next run, which ends the phase without touching the group.
+        reconciler::set_test_hook(null);
+        $again = $this->run_course((int) $this->z->id);
+        $this->assertEquals(0, $again->counts['removed']);
         $this->assertEquals(reconciler::ENDED, $this->member($groupid, $userid)->status);
+        $this->assertEquals((int) $gm->id, (int) $this->gm($userid)->id);
+    }
+
+    /**
+     * The removal does not take (a membership is there again right after the Groups API removed it,
+     * as an observer of another plugin could do): an error, the person is rolled back completely and
+     * nothing reads as removed (re-audit 01.12.2026, P0-04).
+     *
+     * @return void
+     */
+    public function test_removal_that_does_not_take_is_an_error(): void {
+        $userid = $this->managed_learner();
+        $groupid = (int) $this->group->id;
+        $before = $this->gm($userid);
+        $this->unenrol($this->adele_ue($this->lp, (int) $this->z->id, $userid));
+        reconciler::set_test_hook(function (string $point, array $context) use ($groupid, $userid) {
+            if ($point === 'removed' && $context['userid'] === $userid) {
+                groups_add_member($groupid, $userid);
+            }
+        });
+        $result = $this->run_course((int) $this->z->id);
+        $this->resetDebugging();
+        reconciler::set_test_hook(null);
+        $this->assertEquals(1, $result->counts['errors']);
+        $this->assertEquals(0, $result->counts['removed']);
+        $m = $this->member($groupid, $userid);
+        $this->assertEquals(reconciler::MANAGED, $m->status, 'Rolled back: the phase has not ended.');
+        $this->assertEquals((int) $before->id, (int) $m->gmid, 'Rolled back: the own membership is still the own one.');
+        $this->assertEquals((int) $before->id, (int) $this->gm($userid)->id);
+
+        // The next run, without the interference, removes it.
+        $again = $this->run_course((int) $this->z->id);
+        $this->assertEquals(1, $again->counts['removed']);
+        $this->assertNull($this->gm($userid));
+        $this->assertEquals(0, (int) $this->member($groupid, $userid)->gmid);
     }
 
     /**
@@ -287,9 +327,9 @@ final class race_test extends autogroup_testcase {
     }
 
     /**
-     * A marker of an earlier installation - the tool's component and an id that matches, but added
-     * before the record existed (ids reused after uninstall and reinstall) - is not the tool's own:
-     * taken as the person's own membership and never removed.
+     * Ownership is the identity of the row the tool added, not its marker or its time: a row with
+     * the tool's marker and the record's id, added by someone else in the same second (an earlier
+     * installation, a reused id, a script), is not the tool's own and is never removed.
      *
      * @return void
      */
@@ -299,7 +339,11 @@ final class race_test extends autogroup_testcase {
         $m = $this->member((int) $this->group->id, $userid);
         $gm = $this->gm($userid);
         $this->assertTrue(reconciler::owns($gm, $m));
-        $DB->set_field('groups_members', 'timeadded', (int) $m->timecreated - 1, ['id' => $gm->id]);
+        $this->assertEquals((int) $gm->id, (int) $m->gmid, 'The record remembers the row it added.');
+        // Same marker, same itemid, same second - but another row.
+        $DB->delete_records('groups_members', ['id' => $gm->id]);
+        $DB->insert_record('groups_members', (object) ['groupid' => $this->group->id, 'userid' => $userid,
+            'timeadded' => (int) $gm->timeadded, 'component' => reconciler::COMPONENT, 'itemid' => (int) $m->id]);
         $this->assertFalse(reconciler::owns($this->gm($userid), $m));
 
         $this->run_course((int) $this->z->id);
@@ -307,6 +351,33 @@ final class race_test extends autogroup_testcase {
         $this->unenrol($this->adele_ue($this->lp, (int) $this->z->id, $userid));
         $this->run_course((int) $this->z->id);
         $this->assertNotNull($this->gm($userid), 'Not the tool\'s: not removed.');
+    }
+
+    /**
+     * A privacy deletion between the snapshot of a run and its change for the person: the run does
+     * not write the deleted record back, does not add the person and leaves the hold in place.
+     *
+     * @return void
+     */
+    public function test_privacy_deletion_during_run(): void {
+        global $DB;
+        $userid = $this->learner($this->lp, (int) $this->h->id);
+        $context = \context_course::instance($this->z->id);
+        reconciler::set_test_hook(function (string $point, array $context2) use ($userid, $context) {
+            if ($point === 'person' && $context2['userid'] === $userid) {
+                \tool_adeleautogroup\privacy\provider::delete_data_for_users(
+                    new \core_privacy\local\request\approved_userlist($context, 'tool_adeleautogroup', [$userid])
+                );
+            }
+        });
+        $result = $this->run_course((int) $this->z->id);
+        reconciler::set_test_hook(null);
+        $this->assertEquals(0, $result->counts['added']);
+        $this->assertNull($this->gm($userid));
+        $this->assertNull($this->member((int) $this->group->id, $userid), 'No record written back.');
+        $this->assertTrue($DB->record_exists('tool_adeleautogroup_hold', ['courseid' => $this->z->id, 'userid' => $userid]));
+        $this->run_course((int) $this->z->id);
+        $this->assertNull($this->gm($userid), 'Held: not added later either.');
     }
 
     /**

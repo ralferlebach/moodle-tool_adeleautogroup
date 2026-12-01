@@ -24,6 +24,8 @@
 # It seeds courses and users: fine as a developer/CI tool, but it has no place
 # on a production Moodle server.
 /tests/playwright   export-ignore
+# The integration scenarios (audit evidence M01-M08) write test data: never in a release.
+/tests/integration  export-ignore
 # Only relevant when a repository is updated in place. Moodle's ZIP installation replaces
 # the plugin directory as a whole, so a stale file cannot survive it.
 /db/removed_files.txt export-ignore

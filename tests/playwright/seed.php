@@ -22,6 +22,11 @@
  * whose path makes enrol_adele enrol them in Z; a teacher of Z; two empty groups G1, G2 in Z.
  * Z is NOT activated - the browser does that, after the preview. Prints shell "export" lines.
  *
+ * World A for audit.spec.js: target course ZA of a path embedded in a visible host and in a HIDDEN
+ * host, learners in both; a course the teacher has no role in, with a rule (foreign ids).
+ *
+ * World R for repair.spec.js: a rule on an existing group, a replacement group (P0-03).
+ *
  * Every run creates new courses and users (unique suffix), so runs never share state.
  *
  * @package    tool_adeleautogroup
@@ -35,6 +40,7 @@ require_once($CFG->dirroot . '/course/lib.php');
 require_once($CFG->dirroot . '/user/lib.php');
 require_once($CFG->dirroot . '/group/lib.php');
 require_once($CFG->libdir . '/enrollib.php');
+require_once(__DIR__ . '/../fixtures/adele_world.php');
 
 $suffix = substr(md5(uniqid('', true)), 0, 6);
 $password = getenv('ADELEAUTOGROUP_E2E_PASS') ?: 'AutoGroup-E2E-1!';
@@ -59,38 +65,67 @@ $enrol = function (int $userid, \stdClass $course, string $role) use ($manual, $
 $teacher = $user("agteacher{$suffix}", 'Tara', 'Teacher');
 $enrol($teacher, $z, 'editingteacher');
 
-// The path: Z is its only (starting) node; embedded in H.
-$json = ['tree' => ['nodes' => [[
-    'id' => 'dndnode_1', 'type' => 'courseNode', 'parentCourse' => ['starting_node'],
-    'data' => ['course_node_id' => [(int) $z->id]],
-]], 'edges' => []]];
-$lpid = (int) $DB->insert_record('local_adele_learning_paths', (object) [
-    'name' => "Lernpfad Statistik {$suffix}", 'description' => '', 'timecreated' => time(), 'timemodified' => time(),
-    'createdby' => get_admin()->id, 'json' => json_encode($json),
-]);
-$DB->insert_record('adele', (object) [
-    'course' => $h->id, 'name' => 'Lernpfad', 'intro' => '', 'introformat' => 1, 'learningpathid' => $lpid,
-    'participantslist' => '1', 'hostenrolmentmode' => 'visible', 'userlist' => 1, 'view' => 1,
-    'timecreated' => time(), 'timemodified' => time(),
-]);
+// The path: Z is its only (starting) node; embedded in H. The fixture of every test level.
+$world = 'tool_adeleautogroup_adele_world';
+$lpid = $world::path([(int) $z->id], "Lernpfad Statistik {$suffix}");
+$world::embed($lpid, (int) $h->id);
 
 $learners = [];
 foreach ([['Lena', 'Lernt'], ['Max', 'Muster'], ['Nora', 'Neu']] as $i => [$first, $last]) {
     $id = $user("aglearner{$i}{$suffix}", $first, $last);
     $enrol($id, $h, 'student');
-    $json['user_path_relation'] = ['dndnode_1' => ['feedback' => ['status' => 'accessible']]];
-    $existing = $DB->get_record('local_adele_path_user', ['learning_path_id' => $lpid, 'user_id' => $id, 'status' => 'active']);
-    if ($existing) {
-        $DB->set_field('local_adele_path_user', 'json', json_encode($json), ['id' => $existing->id]);
-    } else {
-        $DB->insert_record('local_adele_path_user', (object) [
-            'user_id' => $id, 'course_id' => 0, 'learning_path_id' => $lpid, 'status' => 'active', 'timecreated' => time(),
-            'timemodified' => time(), 'createdby' => $id, 'json' => json_encode($json),
-        ]);
-    }
-    \enrol_adele\local\reconciler::reconcile_user($lpid, $id);
+    $world::grant($lpid, $id);
     $learners[] = "{$first} {$last}";
 }
+// World A (audit.spec.js, audit 01.12.2026): its own target course, a visible and a HIDDEN host
+// of one path, learners in both; a course the teacher has no role in, with a rule of its own.
+$za = create_course((object) ['fullname' => "Audit Zielkurs {$suffix}", 'shortname' => "AGA{$suffix}",
+    'category' => $category->id]);
+$ha = create_course((object) ['fullname' => "Audit Host {$suffix}", 'shortname' => "AGAH{$suffix}",
+    'category' => $category->id]);
+$hiddenname = "Verborgener Host QX7 {$suffix}";
+$hh = create_course((object) ['fullname' => $hiddenname, 'shortname' => "AGHH{$suffix}", 'category' => $category->id,
+    'visible' => 0]);
+$enrol($teacher, $za, 'editingteacher');
+$lpaname = "Audit Pfad {$suffix}";
+$lpa = $world::path([(int) $za->id], $lpaname);
+foreach ([$ha, $hh] as $host) {
+    $world::embed($lpa, (int) $host->id);
+}
+foreach ([['Anna', 'Audit', $ha], ['Ben', 'Audit', $ha], ['Cleo', 'Verborgen', $hh]] as $i => [$first, $last, $host]) {
+    $id = $user("agaudit{$i}{$suffix}", $first, $last);
+    $enrol($id, $host, 'student');
+    $world::grant($lpa, $id);
+}
+$foreign = create_course((object) ['fullname' => "Fremdkurs {$suffix}", 'shortname' => "AGF{$suffix}",
+    'category' => $category->id]);
+$foreigngroup = groups_create_group((object) ['courseid' => $foreign->id, 'name' => "Fremdgruppe {$suffix}"]);
+\tool_adeleautogroup\local\course_config::set_roles((int) $foreign->id, true, false);
+$foreignrule = \tool_adeleautogroup\local\rules::save((object) ['id' => 0, 'courseid' => (int) $foreign->id,
+    'role' => 'target', 'mode' => 'existing', 'groupid' => $foreigngroup, 'lpid' => $lpid, 'hostid' => 0,
+    'groupingmode' => 'none', 'groupingid' => 0, 'groupingname' => '', 'removepolicy' => 0, 'enabled' => 1,
+    'lpfilter' => [], 'hostfilter' => []]);
+
+// World R (repair.spec.js, re-audit 01.12.2026, P0-03): a rule "existing group" on a group of its
+// own course, a replacement group; the browser activates, deletes the group in Moodle, repairs.
+$zr = create_course((object) ['fullname' => "Reparatur Zielkurs {$suffix}", 'shortname' => "AGR{$suffix}",
+    'category' => $category->id]);
+$hr = create_course((object) ['fullname' => "Reparatur Host {$suffix}", 'shortname' => "AGRH{$suffix}",
+    'category' => $category->id]);
+$enrol($teacher, $zr, 'editingteacher');
+$lpr = $world::path([(int) $zr->id], "Reparatur Pfad {$suffix}");
+$world::embed($lpr, (int) $hr->id);
+$rlearner = $user("agrepair{$suffix}", 'Rita', 'Repariert');
+$enrol($rlearner, $hr, 'student');
+$world::grant($lpr, $rlearner);
+$rgroup = groups_create_group((object) ['courseid' => $zr->id, 'name' => "Seminar R {$suffix}"]);
+groups_create_group((object) ['courseid' => $zr->id, 'name' => "Ersatz R {$suffix}"]);
+\tool_adeleautogroup\local\course_config::set_roles((int) $zr->id, true, false);
+\tool_adeleautogroup\local\rules::save((object) ['id' => 0, 'courseid' => (int) $zr->id,
+    'role' => 'target', 'mode' => 'existing', 'groupid' => $rgroup, 'lpid' => $lpr, 'hostid' => 0,
+    'groupingmode' => 'none', 'groupingid' => 0, 'groupingname' => '', 'removepolicy' => 0, 'enabled' => 1,
+    'lpfilter' => [], 'hostfilter' => []]);
+
 $g1 = groups_create_group((object) ['courseid' => $z->id, 'name' => "Übungsgruppe A {$suffix}"]);
 $g2 = groups_create_group((object) ['courseid' => $z->id, 'name' => "Übungsgruppe B {$suffix}"]);
 // Nothing of this may have queued work for the tool: Z is not active.
@@ -110,6 +145,20 @@ $out = [
     'ADELEAUTOGROUP_TEACHER' => "agteacher{$suffix}",
     'ADELEAUTOGROUP_PASS' => $password,
     'ADELEAUTOGROUP_LEARNERS' => implode('|', $learners),
+    'ADELEAUTOGROUP_LEARNER_USER' => "aglearner0{$suffix}",
+    'ADELEAUTOGROUP_A_COURSE_ID' => $za->id,
+    'ADELEAUTOGROUP_A_HOST_ID' => $ha->id,
+    'ADELEAUTOGROUP_A_HIDDEN_ID' => $hh->id,
+    'ADELEAUTOGROUP_A_HIDDEN_NAME' => $hiddenname,
+    'ADELEAUTOGROUP_A_LP_ID' => $lpa,
+    'ADELEAUTOGROUP_A_LP_NAME' => $lpaname,
+    'ADELEAUTOGROUP_FOREIGN_ID' => $foreign->id,
+    'ADELEAUTOGROUP_FOREIGN_RULE_ID' => $foreignrule,
+    'ADELEAUTOGROUP_R_COURSE_ID' => $zr->id,
+    'ADELEAUTOGROUP_R_GROUP_ID' => $rgroup,
+    'ADELEAUTOGROUP_R_GROUP_NAME' => "Seminar R {$suffix}",
+    'ADELEAUTOGROUP_R_REPLACEMENT_NAME' => "Ersatz R {$suffix}",
+    'ADELEAUTOGROUP_R_LEARNER' => 'Rita Repariert',
 ];
 foreach ($out as $key => $value) {
     echo "export {$key}=" . escapeshellarg((string) $value) . "\n";

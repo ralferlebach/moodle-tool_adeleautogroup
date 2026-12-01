@@ -53,8 +53,15 @@ $PAGE->set_pagelayout('admin');
 $PAGE->set_title(get_string('repair', 'tool_adeleautogroup'));
 $PAGE->set_heading(format_string($course->fullname, true, ['context' => $context]));
 
-$pathnames = (new \tool_adeleautogroup\local\adele_adapter())->path_names(array_filter([(int) $target->lpid]));
-$form = new repair_form($url, ['target' => $target, 'name' => names::group($target->mapkey, $pathnames)]);
+// The default name of a new group: the automatic name of the target; the group of existing-group
+// rules has none (its name was the lost group's), the teacher names it (P0-03).
+if (targets::is_existing($target)) {
+    $defaultname = get_string('repair_newgroupname', 'tool_adeleautogroup');
+} else {
+    $pathnames = (new \tool_adeleautogroup\local\adele_adapter())->path_names(array_filter([(int) $target->lpid]));
+    $defaultname = names::group($target->mapkey, $pathnames);
+}
+$form = new repair_form($url, ['target' => $target, 'name' => $defaultname]);
 if ($form->is_cancelled()) {
     redirect($back);
 }

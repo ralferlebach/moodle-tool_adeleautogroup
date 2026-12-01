@@ -250,6 +250,27 @@ if ($alltargets) {
     echo html_writer::table($table);
 }
 
+// Phases carried by sources of unknown history (stored before 2026120101, E1).
+$legacy = (int) $DB->count_records_sql(
+    "SELECT COUNT(DISTINCT m.id) FROM {tool_adeleautogroup_source} s
+       JOIN {tool_adeleautogroup_member} m ON m.id = s.memberid
+      WHERE m.courseid = :courseid AND s.legacy = 1 AND m.status <> :ended",
+    ['courseid' => $courseid, 'ended' => reconciler::ENDED]
+);
+if ($legacy) {
+    echo html_writer::div(
+        $OUTPUT->notification(get_string('legacy_notice', 'tool_adeleautogroup', $legacy), 'warning', false)
+            . $OUTPUT->single_button(
+                new moodle_url('/admin/tool/adeleautogroup/action.php', ['courseid' => $courseid,
+                'action' => 'reviewlegacy', 'sesskey' => sesskey()]),
+                get_string('reviewlegacy', 'tool_adeleautogroup'),
+                'post'
+            ),
+        '',
+        ['data-testid' => 'adeleautogroup-legacy', 'data-count' => $legacy]
+    );
+}
+
 // Exceptions.
 $perpage = 50;
 $excludedcount = $DB->count_records('tool_adeleautogroup_member', ['courseid' => $courseid, 'status' => reconciler::EXCLUDED]);
@@ -295,6 +316,7 @@ if ($runs) {
         get_string('count_created', 'tool_adeleautogroup'), get_string('count_added', 'tool_adeleautogroup'),
         get_string('count_removed', 'tool_adeleautogroup'), get_string('count_excluded', 'tool_adeleautogroup'),
         get_string('count_blocked', 'tool_adeleautogroup'), get_string('count_errors', 'tool_adeleautogroup')];
+    $table->id = 'adeleautogroup-runs';
     $table->attributes['data-testid'] = 'adeleautogroup-runs';
     foreach ($runs as $run) {
         $status = s($run->status) . ($run->message ? ': ' . s($run->message) : '');

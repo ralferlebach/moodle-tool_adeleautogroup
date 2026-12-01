@@ -1,5 +1,101 @@
 # Changelog – tool_adeleautogroup
 
+## 0.1.0-dev (2026120101) – 01.12.2026, Nacharbeit zum Re-Audit 2026120100
+
+Benötigt `local_adele`, `mod_adele`, `enrol_adele` ≥ 2026120101 (local_adele #20 mit Knotenindex).
+Upgrade-Schritt: Felder `member.gmid`, `source.legacy`, `hold.ueids`; Migration
+`local\migration::to_2026120101()` (Altquellen kennzeichnen, Eigentum der Bestandsmitgliedschaften
+mit Herkunftsnachweis festhalten, Holds an ihre Einschreibungen binden). Fachliche Entscheidungen
+E1–E4 vom 01.12.2026: `docs/architektur.md` Abschnitt 9.
+
+**P0-02 Behat**: `course_page.feature` mit Negativszenario (keine Regel → kein „Continue“, inaktiv)
+und Positivszenario (echter Lernpfad, Regel über das Formular, Vorschau, Aktivierung, Adhoc-Task,
+Laufprotokoll, Gruppe). Neue Behat-Schritte für Lernpfad und Teilnahme; gemeinsame Fixture
+`tests/fixtures/adele_world.php` für PHPUnit, Behat, Integration und Playwright.
+
+**P0-03 Reparatur**: `g:`-Ziele (Regel „bestehende Gruppe“) reparierbar; Verknüpfen und Neuanlage
+ziehen `rules.groupid` mit, neues Ziel `g:<neu>`; Neuanlage nur in der aktuellen Gruppierung der Regel,
+sonst `repair_groupingmissing`; Formular lehnt Gruppen mit eigenem `g:`-Ziel ab.
+
+**P0-04 Eigentum, Altphasen, Ausführung**: Eigentum über die id der selbst angelegten
+`groups_members`-Zeile (`gmid`) statt über Zeitstempel; `still_as_planned()` prüft Hold und Datensatz
+in der Transaktion der Person; Entfernen geprüft (`removefailed`); Altquellen (E1) mit Hinweis und
+bestätigter Aktion „Altquellen prüfen“ (`reviewlegacy`). Testnaht-Punkt `removed`.
+
+**P0-05 Privacy**: Löschung unter Kurs-Lock und in einer Transaktion; Hold mit Einschreibungs-ids,
+endet mit ihnen bzw. nach `holdmaxdays` (neu, Standard 365); `cleanup::expired_holds()` gebatcht vor
+jedem Lauf und im Sweep (ersetzt den N+1-Aufruf je Person); Export nennt die Einschreibungen. E3:
+Lernpfadnamen bleiben in Gruppennamen (dokumentiert).
+
+**P1-06 Skalierung**: inverse API über den Knotenindex von local_adele (Abfrageplan beider
+Datenbanken: Szenario X01).
+
+**P0-01 Release-Evidenz**: `release.yml` prüft Job für Job (PHP×DB-Matrix mit PHPUnit-, Behat- und
+Story-Schritt, Browser auf beiden Datenbanken mit mindestens 19 Tests ohne Skip, M01–M08/L01/P01/G01/X01,
+U01/U02, T20 je Datenbank), Versions-Gate (Pins = verlangte Versionen, Tag = Release), Story-Gate,
+dann Archiv, SHA-256, `AG_release_compare.sh`. `playwright.yml` mit Datenbankmatrix.
+`integration.yml`: U02, P01, G01, X01; Fixture-Kopie für den Vorbuild. Neues
+`.github/scripts/set-pins.sh` trägt nach dem Push die drei Begleit-Commits ein.
+
+**Tests**: PHPUnit 84 (vorher 77); Behat 4 Szenarien; Playwright 19 (neu `repair.spec.js`);
+Integration zusätzlich U02A/U02B, P01, G01, X01; Gegenproben 28 (vorher 16), alle erkannt.
+
+## 0.1.0-dev (2026120100) – 01.12.2026, Nacharbeit zum Audit vom 01.12.2026
+
+Benötigt `local_adele`, `mod_adele`, `enrol_adele` ≥ 2026120100 (local_adele #20). Upgrade-Schritt:
+Feld `errors` in `tool_adeleautogroup_run`, Tabelle `tool_adeleautogroup_hold`.
+
+**AG-03 Quellen und Phasen (P0)**
+- Gespeichert werden nur Quellen, die beim Speichern wirksam sind; eine nie wirksame Ziel- oder
+  Host-Einschreibung (oder eine ohne Teilnehmerrolle) startet und trägt keine Phase. Eine Quelle,
+  die wirksam war und dann gesperrt wird, trägt weiter (Tests `sources_test`, Szenario M02).
+
+**AG-03 Eigentum, Race, Retry (P0)**
+- Plan und Ausführung getrennt; je Person eine Transaktion (Datensatz, Quellen, Gruppenänderung).
+  Vor dem Entfernen und vor dem Hinzufügen wird die `groups_members`-Zeile neu gelesen und gesperrt;
+  nach dem Hinzufügen geprüft. Rückgabe `false` oder Ausnahme der Groups API → Rollback der Person,
+  Zähler `errors`, Status *partial*, Folgeauftrag (Tests `race_test`, Szenario M07 mit zwei Prozessen).
+- Eigentum zusätzlich über die Zeit: ein Marker gilt nur, wenn er nicht vor dem Datensatz angelegt
+  wurde (wiederverwendete ids nach Deinstallation; Szenario L01 erzwingt die Wiederverwendung).
+- Höchstens `maxchanges` Änderungen je Lauf, der Rest als Folgeauftrag (Einstellung, Standard 1000).
+
+**AG-05 Sicherheit und Privacy (P0)**
+- Kein Name eines verborgenen Hosts (Kurs oder Kategorie verborgen) in Gruppennamen oder Vorschau;
+  `cli/audit_names.php` listet bereits vergebene Namen (nur lesend).
+- Alle Zustandsänderungen nur per POST mit sesskey und Capabilities; Bestätigung für Aktivierung,
+  Deaktivierung, Regel löschen, Ausnahme zurücksetzen, Reparatur.
+- Privacy-Löschung ohne Wiederbefüllung und ohne Übernahme (Hold); Retention beendeter Phasen
+  (`ledgerretention`, Standard 365 Tage).
+
+**AG-02 Aktivierung, Gruppierung, Reparatur (P1)**
+- Aktivierung nur unter der Vorschau der aktuellen Revision und mit mindestens einer aktivierten,
+  gültigen Regel. Neue Gruppierung in derselben Transaktion wie die Regel. Gelöschte Gruppierung:
+  Ziel blockiert (*grouping*), Hinweis an der Regel, keine Neuanlage. Reparatur nur bei *missing*
+  oder *conflict*, unter Lock und Revision, mit Bestätigung.
+
+**AG-04 Events, Revision, Leistung (P1)**
+- Jede Konfigurationsänderung unter Kurs-Lock mit Revision+1. Routing neuer Lernpfade über die
+  inverse API (#20) auch ohne gespeicherte Route; Observer für gelöschte Gruppierungen.
+- Strukturerkennung und Zielbereitstellung gebatcht (Host-Einbettungen aller Pfade, Gruppen,
+  Gruppierungen, Host-Namen je eine Abfrage). T18 erweitert: 3 überlappende Pfade/Hosts/Regeln,
+  kalt/warm, Groups API getrennt gezählt, 1/10/100 Pfade/Hosts/Regeln, HTTP-Vorschau mit 10
+  parallelen Anfragen.
+
+**AG-01/06 Release-Evidenz (P0)**
+- Begleit-Plugins in allen Workflows auf exakte Commits gepinnt (`.github/adele-pins.env`), aufgelöst,
+  protokolliert und nach der Installation byte-genau geprüft (`adele-companions.sh verify`);
+  Umgebung (PHP, Datenbank, Moodle-Commit, vier Plugin-Commits) je Job protokolliert.
+- Neuer Workflow `integration.yml`: M01–M08, L01 auf beiden Datenbanken mit den Snapshot-Werkzeugen
+  des Auditors, Upgrade vom Vorbuild e3a3ff0 (U01), T20 (ADELE-Suiten mit installiertem Tool),
+  T18 in voller Größe. Neuer `release.yml`: Pins Pflicht, grüne CI-, Playwright- und
+  Integrationsläufe genau dieses Commits, Archiv aus Git (`adeleautogroup/`), SHA-256,
+  `AG_release_compare.sh`. Playwright läuft auch auf Push nach `main`/`development`.
+- Story-Abdeckung T01–T25 maschinenprüfbar (`tests/stories.json`, `tools/story_coverage.py`, CI).
+
+**Tests**: PHPUnit 77 (vorher 47) auf beiden Datenbanken; Playwright 16 (neu `audit.spec.js`:
+Tastatur, Fehlerfokus, DE/EN, HTTP-Negativtests, verborgener Host, Gruppierung, veraltete Vorschau,
+p95); Integration M01–M08, L01, U01 auf beiden Datenbanken; 16 Mutations-Gegenproben, alle erkannt.
+
 ## 0.1.0-dev (2026112800) – 28.11.2026, zweite Nachlieferung CI (Version unverändert)
 
 - Playwright-Workflow (Lauf 124859891677): Seed-Variablen mit Ziffern (`ADELEAUTOGROUP_G1_ID` …)

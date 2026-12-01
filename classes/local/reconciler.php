@@ -100,8 +100,9 @@ class reconciler {
 
     /**
      * Install a test seam (PHPUnit and the integration scripts only): a callable that is called at
-     * the points 'snapshot' (after reading, before any change of a course) and 'person' (before the
-     * change of one person, with its plan), so a test can put a concurrent change exactly there.
+     * the points 'snapshot' (after reading, before any change of a course), 'person' (before the
+     * change of one person, with its plan) and 'removed' (right after the Groups API removed a
+     * membership, before the result is checked), so a test can put a concurrent change exactly there.
      *
      * @param callable|null $hook The callable, null to remove it.
      * @return void
@@ -220,6 +221,10 @@ class reconciler {
      */
     private function memberships(int $courseid, \stdClass $result, bool $apply): void {
         $live = array_filter($result->targets, fn($t) => $t->state === 'ok' || $t->state === 'new');
+        if ($apply) {
+            // Before anything else, and also for a course without live targets (AG-05).
+            cleanup::expired_holds($courseid);
+        }
         if (!$live) {
             return;
         }
@@ -279,9 +284,6 @@ class reconciler {
                     }
                 }
             }
-        }
-        if ($apply) {
-            $this->clear_holds($courseid, $data);
         }
     }
 
@@ -405,17 +407,18 @@ class reconciler {
     }
 
     /**
-     * Whether a group membership is the tool's own for a member record: the marker, the record's
-     * id, and added no earlier than the record (an earlier installation's marker with a reused id is
-     * not the tool's own).
+     * Whether a group membership is the tool's own for a member record: exactly the row the tool
+     * added for this record (its id, remembered as gmid), still with the tool's marker. Neither a
+     * time stamp nor a reused id makes a row the tool's (re-audit 01.12.2026, AG-03): a row added
+     * by hand, by an earlier installation or before the record has another id.
      *
      * @param \stdClass|null $gm The membership.
      * @param \stdClass|null $m The member record.
      * @return bool
      */
     public static function owns(?\stdClass $gm, ?\stdClass $m): bool {
-        return $gm && $m && !empty($m->id) && $gm->component === self::COMPONENT && (int) $gm->itemid === (int) $m->id
-            && (int) $gm->timeadded >= (int) $m->timecreated;
+        return $gm && $m && !empty($m->id) && (int) ($m->gmid ?? 0) > 0 && (int) $gm->id === (int) $m->gmid
+            && $gm->component === self::COMPONENT && (int) $gm->itemid === (int) $m->id;
     }
 
     /**
@@ -538,6 +541,12 @@ class reconciler {
         $report = $plan->report;
         $transaction = $DB->start_delegated_transaction();
         try {
+            if (!$this->still_as_planned($target, $userid, $courseid, $m)) {
+                // A privacy deletion (hold) or another run changed this person since the snapshot:
+                // nothing is done now, the next run decides on what is then the case (AG-05).
+                $transaction->allow_commit();
+                return null;
+            }
             if ($plan->status !== null) {
                 $this->set_status($m, $plan->status);
             }
@@ -548,7 +557,13 @@ class reconciler {
                 if ($plan->remove) {
                     $fresh = $this->locked_membership($groupid, $userid);
                     if (self::owns($fresh, $m)) {
-                        $this->core(fn() => groups_remove_member($groupid, $userid), $result);
+                        $removed = $this->core(fn() => groups_remove_member($groupid, $userid), $result);
+                        self::hook('removed', ['userid' => $userid, 'groupid' => $groupid, 'result' => $removed]);
+                        if (!$removed || $this->locked_membership($groupid, $userid)) {
+                            throw new \moodle_exception('removefailed', 'tool_adeleautogroup', '', $groupid);
+                        }
+                        $DB->set_field('tool_adeleautogroup_member', 'gmid', 0, ['id' => $m->id]);
+                        $m->gmid = 0;
                         $this->changes++;
                     } else {
                         // Changed by someone since it was read: a new membership is not the tool's.
@@ -569,9 +584,12 @@ class reconciler {
                 if ($plan->add && !$fresh) {
                     $added = $this->core(fn() => groups_add_member($groupid, $userid, self::COMPONENT, (int) $m->id), $result);
                     $row = $this->locked_membership($groupid, $userid);
-                    if (!$added || !self::owns($row, $m)) {
+                    if (!$added || !$row || $row->component !== self::COMPONENT || (int) $row->itemid !== (int) $m->id) {
                         throw new \moodle_exception('addfailed', 'tool_adeleautogroup', '', $groupid);
                     }
+                    // The identity of the row the tool added: from now on only this row is its own.
+                    $DB->set_field('tool_adeleautogroup_member', 'gmid', $row->id, ['id' => $m->id]);
+                    $m->gmid = (int) $row->id;
                     $this->changes++;
                 }
             } else if ($plan->sources && $m) {
@@ -640,6 +658,10 @@ class reconciler {
         global $DB;
         $now = time();
         if ($m && !empty($m->id)) {
+            if ($status !== self::MANAGED) {
+                // Not the tool's row (any more): no identity is carried into the new phase.
+                $m->gmid = 0;
+            }
             $m->status = $status;
             $m->phase = (int) $m->phase + 1;
             $m->timemodified = $now;
@@ -648,7 +670,7 @@ class reconciler {
         }
         $m = (object) [
             'targetid' => (int) $target->record->id, 'courseid' => $courseid, 'groupid' => (int) $target->record->groupid,
-            'userid' => $userid, 'status' => $status, 'phase' => 1, 'timecreated' => $now, 'timemodified' => $now,
+            'userid' => $userid, 'status' => $status, 'phase' => 1, 'gmid' => 0, 'timecreated' => $now, 'timemodified' => $now,
         ];
         $m->id = $DB->insert_record('tool_adeleautogroup_member', $m);
         return $m;
@@ -687,20 +709,80 @@ class reconciler {
     }
 
     /**
-     * A privacy hold ends once the person has no ADELE enrolment in the course any more: a later,
-     * new enrolment is a new start (D04).
+     * Read again, under a lock, what the plan for a person was made on: no hold has been made for
+     * the person since the snapshot, and the member record is still the one planned with (none,
+     * or the same record in the same phase and status). Inside the person's transaction.
+     *
+     * @param \stdClass $target The target.
+     * @param int $userid The person.
+     * @param int $courseid The course.
+     * @param \stdClass|null $m The member record the plan was made on.
+     * @return bool
+     */
+    private function still_as_planned(\stdClass $target, int $userid, int $courseid, ?\stdClass $m): bool {
+        global $DB;
+        if ($DB->record_exists('tool_adeleautogroup_hold', ['courseid' => $courseid, 'userid' => $userid])) {
+            return false;
+        }
+        if (empty($target->record->id)) {
+            return $m === null;
+        }
+        $now = $DB->get_record_sql(
+            'SELECT id, status, phase FROM {tool_adeleautogroup_member}
+              WHERE targetid = :targetid AND userid = :userid FOR UPDATE',
+            ['targetid' => (int) $target->record->id, 'userid' => $userid]
+        );
+        if (!$m || empty($m->id)) {
+            return !$now;
+        }
+        return $now && (int) $now->id === (int) $m->id && $now->status === $m->status && (int) $now->phase === (int) $m->phase;
+    }
+
+    /**
+     * Review the legacy sources of a course (E1): a legacy source that qualifies now becomes an
+     * ordinary carrying source; one that does not qualify now is dropped. Phases left without a
+     * carrying source end with the next run, the remove policy applies. An explicit action of the
+     * course page, under the course lock; never automatic.
      *
      * @param int $courseid The course.
-     * @param \stdClass $data What load() read.
-     * @return void
+     * @return array{kept: int, dropped: int}
      */
-    private function clear_holds(int $courseid, \stdClass $data): void {
+    public function review_legacy(int $courseid): array {
         global $DB;
-        foreach ($data->holds as $userid => $holdid) {
-            if (!isset($data->adeleusers[$userid]) && !$this->adapter->has_adele_enrolment($courseid, (int) $userid)) {
-                $DB->delete_records('tool_adeleautogroup_hold', ['id' => $holdid]);
+        $counts = ['kept' => 0, 'dropped' => 0];
+        $config = course_config::get_or_default($courseid);
+        $structure = structure::discover($courseid, $config, $this->adapter);
+        $specs = resolver::resolve(rules::get_rules($courseid, true), $structure);
+        $records = targets::get_all($courseid);
+        $live = [];
+        foreach ($specs as $mapkey => $spec) {
+            if (isset($records[$mapkey]) && $records[$mapkey]->status === targets::OK) {
+                $live[$mapkey] = (object) ['record' => $records[$mapkey], 'spec' => $spec, 'state' => 'ok'];
             }
         }
+        if (!$live) {
+            return $counts;
+        }
+        $data = $this->load($courseid, $live);
+        foreach ($live as $target) {
+            $candidates = $this->candidates($target, $data);
+            foreach ($data->members[(int) $target->record->id] ?? [] as $userid => $m) {
+                foreach ($data->sources[(int) $m->id] ?? [] as $source) {
+                    if (!(int) $source->legacy) {
+                        continue;
+                    }
+                    $key = (int) $source->ueid . ':' . (int) $source->hostueid;
+                    if (!empty($candidates[$userid][$key][4])) {
+                        $DB->set_field('tool_adeleautogroup_source', 'legacy', 0, ['id' => $source->id]);
+                        $counts['kept']++;
+                    } else {
+                        $DB->delete_records('tool_adeleautogroup_source', ['id' => $source->id]);
+                        $counts['dropped']++;
+                    }
+                }
+            }
+        }
+        return $counts;
     }
 
     /**

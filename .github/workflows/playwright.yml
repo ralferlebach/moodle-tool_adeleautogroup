@@ -8,16 +8,27 @@ name: Playwright (ADELE AutoGroup)
 # the repository's DEFAULT branch.
 on:
   workflow_dispatch:
+  # On every push to main and development as well: the release gate (release.yml) accepts a
+  # release only with a green browser run for exactly its commit (audit 01.12.2026, AG-06).
+  push:
+    branches: [main, development]
   schedule:
     - cron: '0 3 * * 1'
 
 jobs:
   playwright:
+    # Both databases (re-audit 01.12.2026, P0-01): the browser cases run on PostgreSQL and MariaDB,
+    # and the release gate expects both jobs green.
+    name: "Browser / ${{ matrix.database }}"
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [pgsql, mariadb]
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16.6
         env:
           POSTGRES_USER: moodle
           POSTGRES_PASSWORD: moodle
@@ -27,10 +38,24 @@ jobs:
         options: >-
           --health-cmd="pg_isready" --health-interval=10s
           --health-timeout=5s --health-retries=5
+      mariadb:
+        image: mariadb:10.11.10
+        env:
+          MYSQL_USER: moodle
+          MYSQL_PASSWORD: moodle
+          MYSQL_DATABASE: moodle
+          MYSQL_ROOT_PASSWORD: moodle
+          MYSQL_CHARACTER_SET_SERVER: utf8mb4
+          MYSQL_COLLATION_SERVER: utf8mb4_unicode_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=10s
+          --health-timeout=5s --health-retries=5
 
     env:
       MOODLE_BRANCH: MOODLE_405_STABLE
-      DB: pgsql
+      DB: ${{ matrix.database }}
       MOODLE_WWWROOT: http://127.0.0.1:8000
 
     steps:
@@ -42,8 +67,8 @@ jobs:
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
-          extensions: pgsql, gd, intl, zip, soap, mbstring, curl, xml, exif
+          php-version: '8.3'
+          extensions: pgsql, mysqli, gd, intl, zip, soap, mbstring, curl, xml, exif
           ini-values: max_input_vars=5000
 
       - name: Set up Node
@@ -78,8 +103,12 @@ jobs:
           # refuses to install the tool.
           # The same choice as the CI jobs: the first of $SIBLING_REF, development, main that reaches
           # the versions version.php requires.
+          # Pinned commits (.github/adele-pins.env), resolved once, logged and verified.
+          set -a; . plugin/.github/adele-pins.env; set +a
           OWNER="$OWNER" REF="$SIBLING_REF" VERSION_PHP=plugin/version.php \
             bash plugin/.github/scripts/adele-companions.sh copy moodle
+          OWNER="$OWNER" VERSION_PHP=plugin/version.php \
+            bash plugin/.github/scripts/adele-companions.sh verify moodle
 
       - name: Verify a clean plugin layout
         run: |
@@ -111,13 +140,35 @@ jobs:
           # create it ("$CFG->dataroot is not configured properly, directory
           # does not exist"). It must also live OUTSIDE the Moodle tree.
           mkdir -p /tmp/moodledata
+          if [ "$DB" = mariadb ]; then dbport=3306; else dbport=5432; fi
           php admin/cli/install.php \
             --non-interactive --agree-license \
-            --dbtype=pgsql --dbhost=127.0.0.1 --dbport=5432 --dbname=moodle \
+            --dbtype="$DB" --dbhost=127.0.0.1 --dbport="$dbport" --dbname=moodle \
             --dbuser=moodle --dbpass=moodle \
             --wwwroot="$MOODLE_WWWROOT" --dataroot=/tmp/moodledata \
             --fullname="CI" --shortname="CI" \
             --adminpass="Admin!23" --adminemail=ci@example.invalid
+
+      # audit.spec.js checks the pages in German and English: the German language pack (Moodle's
+      # own strings); the tool brings its German strings itself.
+      - name: German language pack
+        run: |
+          mkdir -p /tmp/moodledata/lang
+          if curl -sSfL --retry 3 -o /tmp/de.zip https://download.moodle.org/download.php/direct/langpack/4.5/de.zip; then
+            unzip -q -o /tmp/de.zip -d /tmp/moodledata/lang
+          else
+            echo "::warning::German language pack not downloadable - minimal language configuration"
+            mkdir -p /tmp/moodledata/lang/de
+            printf "<?php\n\$string['thislanguage'] = 'Deutsch';\n\$string['thislanguageint'] = 'German';\n\$string['parentlanguage'] = '';\n" \
+              > /tmp/moodledata/lang/de/langconfig.php
+          fi
+          php moodle/admin/cli/purge_caches.php
+
+      - name: Log the tested environment
+        run: |
+          set -a; . plugin/.github/adele-pins.env; set +a
+          bash plugin/.github/scripts/ci-environment.sh moodle "$RUNNER_TEMP/playwright-failures/environment.txt" plugin
+          cp "$RUNNER_TEMP/playwright-failures/environment.txt" "$RUNNER_TEMP/environment.txt"
 
       # PHP's built-in server is single-threaded unless PHP_CLI_SERVER_WORKERS is
       # set. A Moodle page pulls many subresources in parallel, so one worker
@@ -196,6 +247,7 @@ jobs:
           src="moodle/admin/tool/adeleautogroup/tests/playwright"
           dest="$RUNNER_TEMP/playwright-failures"
           rm -rf "$dest"; mkdir -p "$dest"
+          cp "$RUNNER_TEMP/environment.txt" "$dest/" 2>/dev/null || true
           [ -s /tmp/playwright-run.log ] && cp /tmp/playwright-run.log "$dest/playwright-run.log"
           [ -s /tmp/adeleautogroup-seed.env ] && sed "s/^\(export [A-Z0-9_]*PASS\)=.*/\1=<removed>/" \
             /tmp/adeleautogroup-seed.env > "$dest/seed.env.txt"
@@ -217,11 +269,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-tool_adeleautogroup-${{ github.run_id }}-${{ github.run_attempt }}
+          name: playwright-report-tool_adeleautogroup-${{ matrix.database }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             moodle/admin/tool/adeleautogroup/tests/playwright/playwright-report
             moodle/admin/tool/adeleautogroup/tests/playwright/test-results
             moodle/admin/tool/adeleautogroup/tests/playwright/results.json
             ${{ runner.temp }}/playwright-failures
+            ${{ runner.temp }}/environment.txt
           retention-days: 14
           if-no-files-found: warn

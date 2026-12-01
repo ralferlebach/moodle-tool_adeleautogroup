@@ -8,7 +8,7 @@
 # The full sequential matrix runs on main via moodle-plugin-ci-main.yml.
 #
 # Companions: local_adele, mod_adele and enrol_adele (version.php requires them
-# at 2026112800). They come from the owner of the code under test (for a pull
+# at the versions in version.php). They come from the owner of the code under test (for a pull
 # request the owner of its HEAD) and from the branch of the same name if the
 # companion has one, otherwise "main" - the same rule as in the ADELE plugins.
 # Moodle 4.5 only (Lastenheft L14, D08: no 5.x claim); PHP 8.2 and 8.3; PHP 8.1
@@ -60,6 +60,8 @@ jobs:
           echo $(cd ci/bin; pwd) >> $GITHUB_PATH
           echo $(cd ci/vendor/bin; pwd) >> $GITHUB_PATH
           sudo locale-gen en_AU.UTF-8
+      - name: Story coverage T01-T25 (every story has evidence, every reference exists)
+        run: python3 -I plugin/tools/story_coverage.py plugin
       - name: PHP Lint
         if: ${{ always() }}
         run: set -o pipefail; moodle-plugin-ci phplint plugin 2>&1 | tee ci-logs/phplint.log
@@ -133,7 +135,7 @@ jobs:
     runs-on: ubuntu-22.04
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16.6
         env:
           POSTGRES_USER: 'postgres'
           POSTGRES_HOST_AUTH_METHOD: 'trust'
@@ -167,8 +169,12 @@ jobs:
         run: |
           # ADELE companions: the first of same-named branch, development, main that reaches the
           # versions version.php requires (plugin/.github/scripts/adele-companions.sh).
-          OWNER="${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}" REF="${{ github.head_ref || github.ref_name }}" bash plugin/.github/scripts/adele-companions.sh add-plugin
+          # Pinned companions (.github/adele-pins.env); resolved commits logged and verified below.
+          set -a; . plugin/.github/adele-pins.env; set +a
+          export OWNER="${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}"; export REF="${{ github.head_ref || github.ref_name }}"; bash plugin/.github/scripts/adele-companions.sh add-plugin
           moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1 --no-init
+          # The installed companions are byte-identical to the resolved commits (AG-01/06).
+          bash plugin/.github/scripts/adele-companions.sh verify moodle
         env:
           DB: pgsql
           MOODLE_BRANCH: MOODLE_405_STABLE
@@ -201,7 +207,7 @@ jobs:
     needs: [lint-php]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16.6
         env:
           POSTGRES_USER: 'postgres'
           POSTGRES_HOST_AUTH_METHOD: 'trust'
@@ -209,7 +215,7 @@ jobs:
           - 5432:5432
         options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 3
       mariadb:
-        image: mariadb:10.11
+        image: mariadb:10.11.10
         env:
           MYSQL_USER: 'root'
           MYSQL_ALLOW_EMPTY_PASSWORD: "true"
@@ -249,8 +255,13 @@ jobs:
         run: |
           # ADELE companions: the first of same-named branch, development, main that reaches the
           # versions version.php requires (plugin/.github/scripts/adele-companions.sh).
-          OWNER="${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}" REF="${{ github.head_ref || github.ref_name }}" bash plugin/.github/scripts/adele-companions.sh add-plugin
+          # Pinned companions (.github/adele-pins.env); resolved commits logged and verified below.
+          set -a; . plugin/.github/adele-pins.env; set +a
+          export OWNER="${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}"; export REF="${{ github.head_ref || github.ref_name }}"; bash plugin/.github/scripts/adele-companions.sh add-plugin
           moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+          # The installed companions are byte-identical to the resolved commits (AG-01/06).
+          bash plugin/.github/scripts/adele-companions.sh verify moodle
+          mkdir -p ci-logs; bash plugin/.github/scripts/ci-environment.sh moodle ci-logs/environment.txt
         env:
           DB: ${{ matrix.database }}
           MOODLE_BRANCH: ${{ matrix.moodle }}
@@ -277,7 +288,7 @@ jobs:
     needs: [lint-php]
     services:
       mariadb:
-        image: mariadb:10.11
+        image: mariadb:10.11.10
         env:
           MYSQL_USER: 'root'
           MYSQL_ALLOW_EMPTY_PASSWORD: "true"
@@ -311,8 +322,13 @@ jobs:
         run: |
           # ADELE companions: the first of same-named branch, development, main that reaches the
           # versions version.php requires (plugin/.github/scripts/adele-companions.sh).
-          OWNER="${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}" REF="${{ github.head_ref || github.ref_name }}" bash plugin/.github/scripts/adele-companions.sh add-plugin
+          # Pinned companions (.github/adele-pins.env); resolved commits logged and verified below.
+          set -a; . plugin/.github/adele-pins.env; set +a
+          export OWNER="${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}"; export REF="${{ github.head_ref || github.ref_name }}"; bash plugin/.github/scripts/adele-companions.sh add-plugin
           moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+          # The installed companions are byte-identical to the resolved commits (AG-01/06).
+          bash plugin/.github/scripts/adele-companions.sh verify moodle
+          mkdir -p ci-logs; bash plugin/.github/scripts/ci-environment.sh moodle ci-logs/environment.txt
         env:
           DB: mariadb
           MOODLE_BRANCH: MOODLE_405_STABLE

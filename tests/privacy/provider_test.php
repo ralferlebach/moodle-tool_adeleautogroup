@@ -151,6 +151,7 @@ final class provider_test extends autogroup_testcase {
         provider::export_user_data(new approved_contextlist($user, 'tool_adeleautogroup', [$context->id]));
         $data = writer::with_context($context)->get_data([get_string('pluginname', 'tool_adeleautogroup')]);
         $this->assertNotEmpty($data->hold['since']);
+        $this->assertNotEmpty($data->hold['enrolments'], 'The export names the enrolments the hold is for.');
         $this->assertEquals([], $data->memberships);
 
         // Runs and the sweep: no new record, the membership stays as it is.
@@ -202,5 +203,39 @@ final class provider_test extends autogroup_testcase {
         $this->unenrol($this->adele_ue($this->lp, (int) $this->z->id, $u1));
         $this->run_course((int) $this->z->id);
         $this->assertContains($u1, $this->members((int) $this->group->id));
+    }
+
+    /**
+     * The hold is bound to the enrolments it was made for: if they go and a new ADELE enrolment
+     * comes before the next run (deleted and added again between two sweeps), the hold ends all the
+     * same - the new enrolment is a new start. It also ends after holdmaxdays, and the sweep ends
+     * holds of a course that is no longer active (E2).
+     *
+     * @return void
+     */
+    public function test_hold_identity_and_end(): void {
+        global $DB;
+        $context = \context_course::instance($this->z->id);
+        [$u0, $u1] = $this->users;
+        provider::delete_data_for_users(new approved_userlist($context, 'tool_adeleautogroup', [$u0, $u1]));
+        $hold = $DB->get_record('tool_adeleautogroup_hold', ['courseid' => $this->z->id, 'userid' => $u0], '*', MUST_EXIST);
+        $this->assertEquals((string) $this->adele_ue($this->lp, (int) $this->z->id, $u0)->id, $hold->ueids);
+
+        // User u0: deleted and added again before anything runs.
+        $this->unenrol($this->adele_ue($this->lp, (int) $this->z->id, $u0));
+        $this->grant($this->lp, $u0);
+        $this->assertNotEmpty($this->adele_ue($this->lp, (int) $this->z->id, $u0));
+        $this->run_course((int) $this->z->id);
+        $this->assertFalse($DB->record_exists('tool_adeleautogroup_hold', ['userid' => $u0]), 'the held enrolment is gone');
+        $this->assertContains($u0, $this->members((int) $this->group->id), 'new start');
+
+        // User u1: still the held enrolment; the hold ends after holdmaxdays, by the sweep, also inactive.
+        \tool_adeleautogroup\local\course_config::deactivate((int) $this->z->id);
+        set_config('holdmaxdays', 30, 'tool_adeleautogroup');
+        $this->run_sweep();
+        $this->assertTrue($DB->record_exists('tool_adeleautogroup_hold', ['userid' => $u1]));
+        $DB->set_field('tool_adeleautogroup_hold', 'timecreated', time() - 31 * DAYSECS, ['userid' => $u1]);
+        $this->run_sweep();
+        $this->assertFalse($DB->record_exists('tool_adeleautogroup_hold', ['userid' => $u1]));
     }
 }

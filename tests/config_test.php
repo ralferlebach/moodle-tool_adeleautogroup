@@ -213,4 +213,106 @@ final class config_test extends autogroup_testcase {
         $this->embed($lphost, $z);
         $this->assertContains($z, (new \tool_adeleautogroup\local\adele_adapter())->courses_of_path($lphost));
     }
+
+    /**
+     * The group of an existing-group rule is deleted: the repair links another group or creates a
+     * new one; the rule follows (rules.groupid), the target is the new group's, the activation, the
+     * preview and the next run work; a second repair of the repaired target is refused; another
+     * rule's group, foreign memberships and its exceptions stay as they are (P0-03).
+     *
+     * @return void
+     */
+    public function test_repair_of_existing_group_rule(): void {
+        global $DB;
+        $z = (int) $this->z->id;
+        $gen = $this->getDataGenerator();
+        $g = $gen->create_group(['courseid' => $z, 'name' => 'Seminar']);
+        $other = $gen->create_group(['courseid' => $z, 'name' => 'Andere']);
+        $users = [$this->learner($this->lpa, (int) $this->h->id), $this->learner($this->lpa, (int) $this->h->id)];
+        $ruleid = $this->rule($z, ['groupid' => $g->id, 'lpid' => $this->lpa]);
+        $otherrule = $this->rule($z, ['groupid' => $other->id, 'lpid' => $this->lpa]);
+        $this->activate($z);
+        $this->run_course($z);
+        groups_remove_member($other->id, $users[1]);
+        $excluded = $this->member((int) $other->id, $users[1]);
+        $this->assertEquals('excluded', $excluded->status);
+
+        groups_delete_group($g->id);
+        $target = $DB->get_record('tool_adeleautogroup_target', ['courseid' => $z, 'mapkey' => 'g:' . $g->id]);
+        $this->assertEquals(targets::MISSING, $target->status);
+        // The default name of the repair page: no exception for a g: target.
+        $this->assertTrue(targets::is_existing($target));
+
+        foreach (['link', 'create'] as $round) {
+            if ($round === 'link') {
+                $new = $gen->create_group(['courseid' => $z, 'name' => 'Ersatz']);
+                course_config::change($z, fn() => targets::link($target, (int) $new->id));
+                $newid = (int) $new->id;
+            } else {
+                groups_delete_group($newid);
+                $target = $DB->get_record('tool_adeleautogroup_target', ['courseid' => $z, 'mapkey' => 'g:' . $newid]);
+                $this->assertEquals(targets::MISSING, $target->status);
+                course_config::change($z, fn() => targets::recreate($target, 'Neu angelegt'));
+                $newid = (int) $DB->get_field('groups', 'id', ['courseid' => $z, 'name' => 'Neu angelegt'], MUST_EXIST);
+            }
+            $this->assertEquals($newid, (int) rules::get_rule($z, $ruleid)->groupid, "{$round}: the rule follows");
+            $this->assertEquals((int) $other->id, (int) rules::get_rule($z, $otherrule)->groupid, 'other rule untouched');
+            $this->assertFalse($DB->record_exists('tool_adeleautogroup_target', ['id' => $target->id]));
+            $fresh = $DB->get_record('tool_adeleautogroup_target', ['courseid' => $z, 'mapkey' => 'g:' . $newid], '*', MUST_EXIST);
+            $this->assertEquals(targets::OK, $fresh->status);
+            try {
+                targets::link($fresh, (int) $other->id);
+                $this->fail('A repaired target is not repaired again.');
+            } catch (\moodle_exception $e) {
+                $this->assertEquals('repair_notneeded', $e->errorcode);
+            }
+            $preview = $this->run_course($z, false);
+            $this->assertEquals('ok', $preview->targets['g:' . $newid]->state);
+            $this->run_course($z);
+            $this->assertEquals($this->sorted($users), $this->members($newid), "{$round}: the new group gets the members");
+            $this->assertEquals([$users[0]], $this->members((int) $other->id), 'the other exception stands');
+        }
+        // Deactivated and activated again: the rule is valid.
+        course_config::deactivate($z);
+        actions::perform($z, 'activate', ['confirm' => 1, 'revision' => (int) course_config::get($z)->revision]);
+        $this->assertTrue(course_config::is_active($z));
+    }
+
+    /**
+     * A new group for a target whose rule's grouping is gone is refused until the rule is edited;
+     * nothing is created silently without the grouping.
+     *
+     * @return void
+     */
+    public function test_repair_refused_while_grouping_missing(): void {
+        global $DB;
+        $z = (int) $this->z->id;
+        $this->learner($this->lpa, (int) $this->h->id);
+        $this->rule($z, ['mode' => 'per_path', 'groupingmode' => 'new', 'groupingname' => 'Pfade']);
+        $this->activate($z);
+        $this->run_course($z);
+        $target = $DB->get_record('tool_adeleautogroup_target', ['courseid' => $z, 'mapkey' => 'p:' . $this->lpa]);
+        groups_delete_grouping((int) $target->groupingid);
+        groups_delete_group((int) $target->groupid);
+        $target = $DB->get_record('tool_adeleautogroup_target', ['id' => $target->id]);
+        $groups = $DB->count_records('groups', ['courseid' => $z]);
+        try {
+            targets::recreate($target, 'Neu');
+            $this->fail('Refused while the grouping is missing.');
+        } catch (\moodle_exception $e) {
+            $this->assertEquals('repair_groupingmissing', $e->errorcode);
+        }
+        $this->assertEquals($groups, $DB->count_records('groups', ['courseid' => $z]));
+    }
+
+    /**
+     * Sorted ids.
+     *
+     * @param int[] $ids Ids.
+     * @return int[]
+     */
+    private function sorted(array $ids): array {
+        sort($ids);
+        return $ids;
+    }
 }

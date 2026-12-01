@@ -1,0 +1,277 @@
+##############################################################################
+# Integration (ADELE AutoGroup) - the audit's manual evidence as CI (audit 01.12.2026).
+#
+#   scenarios  M01-M08 and L01 on a real Moodle site, MariaDB and PostgreSQL: fixtures built the
+#              way ADELE builds them, regular runs through Moodle's own task CLI in separate
+#              processes, snapshots with the auditor's read-only tool (read-only DB account),
+#              assertions on the snapshots, M07 with two processes and a barrier.
+#   upgrade    U01: a site on the previous build (e3a3ff0 with its companions), a fixture with
+#              exceptions and foreign memberships, the upgrade to this commit, a no-op first run.
+#   t20        T20: the PHPUnit suites of local_adele, mod_adele and enrol_adele with the tool
+#              installed and inactive, on exactly the pinned companion commits; T18 at full size.
+#
+# Every job logs the tested environment (PHP, database server, Moodle commit, the four plugin
+# commits) and keeps all evidence as an artefact. The release gate (release.yml) accepts a release
+# only with a green run of this workflow for exactly its commit.
+##############################################################################
+
+name: Integration (ADELE AutoGroup)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, development]
+  schedule:
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The previous build and the companion commits it was tested with (upgrade job).
+  PREVIOUS_TOOL_SHA: e3a3ff0fed5ecf372d081d3e717abf4924ecbae6
+  PREVIOUS_LOCAL_ADELE_SHA: dc794333b2c0ce6dc468a58029be96cfb3e64f57
+  PREVIOUS_MOD_ADELE_SHA: f3fa25842467ff8e15e66996d8ab22f8a36b0a94
+  PREVIOUS_ENROL_ADELE_SHA: efd8b8f4e93586fc29464b81788bc3e20b3344d7
+
+jobs:
+
+  scenarios:
+    name: "M01-M08, L01, P01, G01, X01 / ${{ matrix.database }}"
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [pgsql, mariadb]
+    services:
+      postgres:
+        image: postgres:16.6
+        env:
+          POSTGRES_USER: moodle
+          POSTGRES_PASSWORD: moodle
+          POSTGRES_DB: moodle
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+      mariadb:
+        image: mariadb:10.11.10
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: moodle
+          MARIADB_USER: moodle
+          MARIADB_PASSWORD: moodle
+        ports: ['3306:3306']
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: plugin
+      - name: Pins
+        run: grep -E '^[A-Z_]+=' plugin/.github/adele-pins.env >> "$GITHUB_ENV"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PIN_PHP_VERSION }}
+          extensions: pgsql, mysqli, gd, intl, zip, soap, mbstring, curl, xml, exif
+          ini-values: max_input_vars=5000
+          coverage: none
+      - name: Moodle (pinned branch, optionally commit)
+        run: bash plugin/tests/integration/ci/moodle.sh
+      - name: The tool and the pinned companions
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.ref_name }}
+        run: |
+          cp -a plugin moodle/admin/tool/adeleautogroup; rm -rf moodle/admin/tool/adeleautogroup/.git
+          VERSION_PHP=plugin/version.php bash plugin/.github/scripts/adele-companions.sh copy moodle
+          VERSION_PHP=plugin/version.php bash plugin/.github/scripts/adele-companions.sh verify moodle
+      - name: Install the site and the read-only snapshot account
+        run: bash plugin/tests/integration/ci/site.sh "${{ matrix.database }}" moodle
+      - name: Log the tested environment
+        run: bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment.txt plugin
+      - name: Scenarios M01-M08, L01, P01, G01, X01
+        run: |
+          . "$RUNNER_TEMP/snapshot.env"
+          ADELEAUTOGROUP_INTEGRATION=writes-test-data bash plugin/tests/integration/run.sh "$PWD/moodle" "$PWD/evidence" \
+            M01 M02 M03 M04 M05 M06 M07 M08 L01 P01 G01 X01
+      - name: Summary
+        if: always()
+        run: |
+          { echo "### Scenarios (${{ matrix.database }})"; echo; echo '```'; cat evidence/00-summary.txt 2>/dev/null || echo "-"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-evidence-${{ matrix.database }}-${{ github.sha }}
+          path: |
+            evidence
+            ${{ runner.temp }}/adele-pins/adele-shas.txt
+          retention-days: 30
+
+  upgrade:
+    name: "U01, U02 upgrade from the previous build / ${{ matrix.database }}"
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [pgsql, mariadb]
+    services:
+      postgres:
+        image: postgres:16.6
+        env:
+          POSTGRES_USER: moodle
+          POSTGRES_PASSWORD: moodle
+          POSTGRES_DB: moodle
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+      mariadb:
+        image: mariadb:10.11.10
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: moodle
+          MARIADB_USER: moodle
+          MARIADB_PASSWORD: moodle
+        ports: ['3306:3306']
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: plugin
+          fetch-depth: 0
+      - name: Pins
+        run: grep -E '^[A-Z_]+=' plugin/.github/adele-pins.env >> "$GITHUB_ENV"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PIN_PHP_VERSION }}
+          extensions: pgsql, mysqli, gd, intl, zip, soap, mbstring, curl, xml, exif
+          ini-values: max_input_vars=5000
+          coverage: none
+      - name: Moodle
+        run: bash plugin/tests/integration/ci/moodle.sh
+      - name: The previous build with its companions
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          git -C plugin cat-file -e "$PREVIOUS_TOOL_SHA^{commit}"
+          mkdir -p moodle/admin/tool/adeleautogroup
+          git -C plugin archive "$PREVIOUS_TOOL_SHA" | tar -x -C moodle/admin/tool/adeleautogroup
+          git -C plugin show "$PREVIOUS_TOOL_SHA:version.php" > "$RUNNER_TEMP/previous-version.php"
+          # The scenario driver of THIS commit, next to the previous build (test files only).
+          cp -a plugin/tests/integration plugin/tests/fixtures moodle/admin/tool/adeleautogroup/tests/
+          LOCAL_ADELE_SHA=$PREVIOUS_LOCAL_ADELE_SHA MOD_ADELE_SHA=$PREVIOUS_MOD_ADELE_SHA ENROL_ADELE_SHA=$PREVIOUS_ENROL_ADELE_SHA \
+            PIN_DIR="$RUNNER_TEMP/previous-pins" VERSION_PHP="$RUNNER_TEMP/previous-version.php" \
+            bash plugin/.github/scripts/adele-companions.sh copy moodle
+          PIN_DIR="$RUNNER_TEMP/previous-pins" VERSION_PHP="$RUNNER_TEMP/previous-version.php" \
+            bash plugin/.github/scripts/adele-companions.sh verify moodle
+      - name: Install the site on the previous build
+        run: bash plugin/tests/integration/ci/site.sh "${{ matrix.database }}" moodle
+      - name: U01, first phase (previous build)
+        run: |
+          . "$RUNNER_TEMP/snapshot.env"
+          bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment-vorher.txt plugin
+          ADELEAUTOGROUP_INTEGRATION=writes-test-data bash plugin/tests/integration/run.sh "$PWD/moodle" "$PWD/evidence" U01A U02A
+      - name: Replace by this commit and its pinned companions, upgrade
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.ref_name }}
+        run: |
+          rm -rf moodle/admin/tool/adeleautogroup
+          cp -a plugin moodle/admin/tool/adeleautogroup; rm -rf moodle/admin/tool/adeleautogroup/.git
+          VERSION_PHP=plugin/version.php bash plugin/.github/scripts/adele-companions.sh copy moodle
+          VERSION_PHP=plugin/version.php bash plugin/.github/scripts/adele-companions.sh verify moodle
+          php moodle/admin/cli/upgrade.php --non-interactive 2>&1 | tee evidence/00-upgrade.log
+      - name: U01, second phase (this commit)
+        run: |
+          . "$RUNNER_TEMP/snapshot.env"
+          bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment-nachher.txt plugin
+          ADELEAUTOGROUP_INTEGRATION=writes-test-data bash plugin/tests/integration/run.sh "$PWD/moodle" "$PWD/evidence" U01B U02B M08
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-evidence-${{ matrix.database }}-${{ github.sha }}
+          path: evidence
+          retention-days: 30
+
+  t20:
+    name: "T20 ADELE suites with the tool, T18 full / ${{ matrix.database }}"
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [pgsql, mariadb]
+    services:
+      postgres:
+        image: postgres:16.6
+        env:
+          POSTGRES_USER: 'postgres'
+          POSTGRES_HOST_AUTH_METHOD: 'trust'
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+      mariadb:
+        image: mariadb:10.11.10
+        env:
+          MYSQL_USER: 'root'
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'true'
+          MYSQL_CHARACTER_SET_SERVER: 'utf8mb4'
+          MYSQL_COLLATION_SERVER: 'utf8mb4_unicode_ci'
+        ports: ['3306:3306']
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: plugin
+      - name: Pins
+        run: grep -E '^[A-Z_]+=' plugin/.github/adele-pins.env >> "$GITHUB_ENV"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PIN_PHP_VERSION }}
+          extensions: pgsql, mysqli, gd, intl, zip, soap, mbstring, curl, xml, exif
+          ini-values: max_input_vars=5000
+          coverage: none
+      - name: Initialise moodle-plugin-ci
+        run: |
+          composer create-project -n --no-dev --prefer-dist moodlehq/moodle-plugin-ci ci ^4
+          echo $(cd ci/bin; pwd) >> $GITHUB_PATH
+          echo $(cd ci/vendor/bin; pwd) >> $GITHUB_PATH
+          sudo locale-gen en_AU.UTF-8
+      - name: Install with the pinned companions
+        env:
+          DB: ${{ matrix.database }}
+          MOODLE_BRANCH: ${{ env.PIN_MOODLE_BRANCH }}
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.ref_name }}
+        run: |
+          bash plugin/.github/scripts/adele-companions.sh add-plugin
+          moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+          bash plugin/.github/scripts/adele-companions.sh verify moodle
+          mkdir -p evidence; bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment.txt plugin
+      - name: T20 - local_adele, mod_adele, enrol_adele with the tool installed (no course active)
+        run: |
+          cd moodle
+          rc=0
+          for suite in local_adele_testsuite mod_adele_testsuite enrol_adele_testsuite; do
+            vendor/bin/phpunit --testsuite "$suite" 2>&1 | tee "../evidence/t20-$suite.log" | tail -3
+            grep -qE '^OK \(' "../evidence/t20-$suite.log" || rc=1
+          done
+          exit $rc
+      - name: T18 at full size (25, 100, 500, 2000 people; 1, 10, 100 paths, hosts, rules)
+        if: always()
+        env:
+          ADELEAUTOGROUP_PERF_FULL: '1'
+          ADELEAUTOGROUP_PERF_REPORT: ${{ github.workspace }}/evidence/t18-${{ matrix.database }}.txt
+        run: |
+          cd moodle
+          vendor/bin/phpunit --testsuite tool_adeleautogroup_testsuite --filter performance_test 2>&1 | tee ../evidence/t18-phpunit.log | tail -3
+          grep -qE '^OK \(' ../evidence/t18-phpunit.log
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: t20-t18-evidence-${{ matrix.database }}-${{ github.sha }}
+          path: |
+            evidence
+            ${{ runner.temp }}/adele-pins/adele-shas.txt
+          retention-days: 30

@@ -64,6 +64,7 @@ class provider implements
         $collection->add_database_table('tool_adeleautogroup_hold', [
             'courseid' => 'privacy:metadata:hold:courseid',
             'userid' => 'privacy:metadata:hold:userid',
+            'ueids' => 'privacy:metadata:hold:ueids',
             'timecreated' => 'privacy:metadata:hold:timecreated',
         ], 'privacy:metadata:hold');
         $collection->add_database_table('tool_adeleautogroup_course', [
@@ -169,7 +170,8 @@ class provider implements
                 $changes[] = ['what' => 'rule ' . $rule->id, 'timemodified' => transform::datetime($rule->timemodified)];
             }
             $hold = $DB->get_record('tool_adeleautogroup_hold', ['courseid' => $courseid, 'userid' => $userid]);
-            $holdinfo = $hold ? ['since' => transform::datetime($hold->timecreated)] : null;
+            $holdinfo = $hold ? ['since' => transform::datetime($hold->timecreated),
+                'enrolments' => array_values(array_filter(array_map('intval', explode(',', (string) $hold->ueids))))] : null;
             if ($memberships || $changes || $holdinfo) {
                 writer::with_context($context)->export_data(
                     [get_string('pluginname', 'tool_adeleautogroup')],
@@ -260,7 +262,8 @@ class provider implements
      * time) that the tool leaves them alone there. Group memberships stay as they are; a membership
      * with the tool's marker but without its record is never taken for the tool's own again
      * (reconciler::owns()). The hold ends by itself with the person's last ADELE enrolment in the
-     * course - a later enrolment is a new start (D04) - or with the deletion of the user.
+     * course it was made for - a later enrolment is a new start (D04) -, after holdmaxdays, or with
+     * the deletion of the user (E2, decided 01.12.2026).
      *
      * @param int $courseid The course.
      * @param int[] $userids The people.
@@ -268,16 +271,37 @@ class provider implements
      */
     private static function hold_and_forget(int $courseid, array $userids): void {
         global $DB;
-        $adapter = new \tool_adeleautogroup\local\adele_adapter();
-        foreach (array_unique($userids) as $userid) {
-            if (
-                $adapter->has_adele_enrolment($courseid, $userid)
-                && !$DB->record_exists('tool_adeleautogroup_hold', ['courseid' => $courseid, 'userid' => $userid])
-            ) {
-                $DB->insert_record('tool_adeleautogroup_hold', (object) ['courseid' => $courseid, 'userid' => $userid,
-                    'timecreated' => time()]);
-            }
+        $userids = array_values(array_unique(array_map('intval', $userids)));
+        if (!$userids) {
+            return;
         }
-        cleanup::users_in_course($courseid, $userids);
+        // Under the course lock, like every run of the course: a run cannot be between its snapshot
+        // and its change for these people while their records go (re-audit 01.12.2026, AG-05). The
+        // run also reads the hold again in each person's transaction.
+        $lock = \tool_adeleautogroup\local\lock::course($courseid);
+        try {
+            $transaction = $DB->start_delegated_transaction();
+            $ueids = (new \tool_adeleautogroup\local\adele_adapter())->adele_ueids($courseid, $userids);
+            foreach ($userids as $userid) {
+                $mine = $ueids[$userid] ?? [];
+                $hold = $DB->get_record('tool_adeleautogroup_hold', ['courseid' => $courseid, 'userid' => $userid]);
+                if (!$mine) {
+                    continue;
+                }
+                if ($hold) {
+                    // Held already: the hold now covers the enrolments of today as well.
+                    $all = array_unique(array_merge(array_filter(array_map('intval', explode(',', (string) $hold->ueids))), $mine));
+                    sort($all);
+                    $DB->set_field('tool_adeleautogroup_hold', 'ueids', implode(',', $all), ['id' => $hold->id]);
+                } else {
+                    $DB->insert_record('tool_adeleautogroup_hold', (object) ['courseid' => $courseid, 'userid' => $userid,
+                        'ueids' => implode(',', $mine), 'timecreated' => time()]);
+                }
+            }
+            cleanup::users_in_course($courseid, $userids);
+            $transaction->allow_commit();
+        } finally {
+            $lock->release();
+        }
     }
 }

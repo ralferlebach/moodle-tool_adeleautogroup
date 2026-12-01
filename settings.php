@@ -76,6 +76,13 @@ if ($hassiteconfig) {
         365,
         PARAM_INT
     ));
+    $settings->add(new admin_setting_configtext(
+        'tool_adeleautogroup/holdmaxdays',
+        get_string('holdmaxdays', 'tool_adeleautogroup'),
+        get_string('holdmaxdays_desc', 'tool_adeleautogroup'),
+        365,
+        PARAM_INT
+    ));
     $ADMIN->add('tool_adeleautogroup_category', $settings);
 }
 
