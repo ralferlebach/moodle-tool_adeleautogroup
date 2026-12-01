@@ -191,19 +191,40 @@ class observer {
     }
 
     /**
-     * Queue every active course related to a learning path.
+     * A grouping was deleted: the rules that put new groups into it are blocked until repaired, and
+     * the course page shows it (L03, L04). Nothing is created again; the run makes it visible.
+     *
+     * @param \core\event\grouping_deleted $event The event.
+     * @return void
+     */
+    public static function grouping_deleted(\core\event\grouping_deleted $event): void {
+        self::queue([(int) $event->courseid]);
+    }
+
+    /**
+     * Queue every active course related to a learning path: the courses with a stored route to it,
+     * and - for a new path or a path with new nodes or hosts, which have no route yet - its node
+     * and host courses as ADELE reports them now (AG-04). A course that only an old version of the
+     * path concerned is still reached through its route.
      *
      * @param int $lpid The learning path.
      * @return void
      */
     private static function queue_for_path(int $lpid): void {
         global $DB;
-        self::queue(array_map('intval', $DB->get_fieldset_select(
+        $courseids = array_map('intval', $DB->get_fieldset_select(
             'tool_adeleautogroup_struct',
             'DISTINCT courseid',
             'lpid = ?',
             [$lpid]
-        )));
+        ));
+        try {
+            $courseids = array_merge($courseids, (new \tool_adeleautogroup\local\adele_adapter())->courses_of_path($lpid));
+        } catch (\Throwable $e) {
+            // ADELE not readable right now: the routes and the sweep still reach every course.
+            debugging('tool_adeleautogroup: ' . $e->getMessage(), DEBUG_DEVELOPER);
+        }
+        self::queue($courseids);
     }
 
     /**

@@ -18,7 +18,6 @@ namespace tool_adeleautogroup\local;
 
 use enrol_adele\local\instance_manager;
 use local_adele\enrol_state;
-use mod_adele\local\host_policy;
 
 /**
  * The one read facade onto the ADELE plugins (Pflichtenheft 2.2).
@@ -28,34 +27,30 @@ use mod_adele\local\host_policy;
  * there is a change in one class. Nothing here writes, anywhere.
  *
  * What comes from which plugin:
- * - learning path to node courses: mod_adele\local\host_policy::get_node_courseids() (option "3",
- *   every node) - the semantics of a path's courses belong to mod_adele and local_adele;
- * - learning path to host courses: local_adele\enrol_state::get_host_embeddings() (one entry per
- *   activity, deduplicated here: several activities of one path in one host are one host);
+ * - course to learning paths in which it is a node course: local_adele\enrol_state::
+ *   get_learningpaths_with_node_course() (local_adele #20, from 2026120100);
+ * - learning paths to host courses: local_adele\enrol_state::get_host_embeddings_for_paths() (one
+ *   query for all paths; one entry per activity, deduplicated here);
+ * - learning path names: local_adele\enrol_state::get_learningpath_names();
  * - host course to learning paths: local_adele\enrol_state::get_learningpaths_embedded_in_course();
  * - which enrol_adele instance is what: enrol_adele\local\instance_manager::KIND_* (customint1 is
  *   the learning path, customint2 the kind; KIND_TEACHER is no path enrolment and never read);
  * - an independent, effective enrolment of one's own and taking part as a participant: the one
  *   definition in local_adele\enrol_state::effective_enrolment_sql() and participant_roleids().
  *
- * One question has no public API in local_adele: the inverse "course to learning paths", needed
- * to discover the paths of a target course before anybody is enrolled (T01). It is answered here
- * from the learning path records, read only, with mod_adele's node-course semantics; a dedicated
- * read API in local_adele is proposed separately (docs/issues).
+ * No table of another plugin is read directly for structure any more (audit 01.12.2026, AG-04);
+ * the enrolment and role reads below are core tables, with ADELE's definitions.
  *
  * @package    tool_adeleautogroup
  * @copyright  2026 Ralf Erlebach
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class adele_adapter {
-    /** @var int The ADELE build whose read API this adapter is written against (0.8.0). */
-    const MIN_VERSION = 2026112800;
+    /** @var int The ADELE build whose read API this adapter is written against (local_adele #20). */
+    const MIN_VERSION = 2026120100;
 
     /** @var int How many ids go into one IN (...) list. */
     const CHUNK = 1000;
-
-    /** @var array|null Cache: learning path id => node course ids, for this request. */
-    private $nodecourses = null;
 
     /** @var array Cache: learning path id => host course ids. */
     private $hosts = [];
@@ -78,8 +73,8 @@ class adele_adapter {
             }
         }
         if (
-            !class_exists(enrol_state::class) || !class_exists(host_policy::class)
-            || !class_exists(instance_manager::class)
+            !class_exists(enrol_state::class) || !class_exists(instance_manager::class)
+            || !method_exists(enrol_state::class, 'get_learningpaths_with_node_course')
         ) {
             throw new adapter_unavailable('the ADELE read API is not loadable');
         }
@@ -97,12 +92,7 @@ class adele_adapter {
      * @return int[] Learning path ids, ascending.
      */
     public function paths_with_node_course(int $courseid): array {
-        $result = [];
-        foreach ($this->node_courses() as $lpid => $courseids) {
-            if (in_array($courseid, $courseids, true)) {
-                $result[] = $lpid;
-            }
-        }
+        $result = array_values(array_unique(array_map('intval', enrol_state::get_learningpaths_with_node_course($courseid))));
         sort($result);
         return $result;
     }
@@ -120,21 +110,42 @@ class adele_adapter {
     }
 
     /**
-     * Host courses of a learning path: every course with an activity embedding it, deduplicated.
+     * Host courses of learning paths: every course with an activity embedding the path,
+     * deduplicated; all paths in one query.
+     *
+     * @param int[] $lpids Learning paths.
+     * @return array lpid => int[] course ids, ascending (every given path, empty if none)
+     */
+    public function hosts_of_paths(array $lpids): array {
+        $missing = array_values(array_diff(array_unique(array_map('intval', $lpids)), array_keys($this->hosts)));
+        if ($missing) {
+            $embeddings = enrol_state::get_host_embeddings_for_paths($missing);
+            foreach ($missing as $lpid) {
+                $hosts = array_values(array_unique(array_map(fn($e) => (int) $e['courseid'], $embeddings[$lpid] ?? [])));
+                sort($hosts);
+                $this->hosts[$lpid] = $hosts;
+            }
+        }
+        $result = [];
+        foreach ($lpids as $lpid) {
+            $result[(int) $lpid] = $this->hosts[(int) $lpid];
+        }
+        return $result;
+    }
+
+    /**
+     * Every course a learning path concerns: its node courses and its host courses. Used to route
+     * an event of a path to courses that have no stored route to it yet (a new path, a new node).
      *
      * @param int $lpid The learning path.
-     * @return int[] Course ids, ascending.
+     * @return int[] Course ids.
      */
-    public function hosts_of_path(int $lpid): array {
-        if (!isset($this->hosts[$lpid])) {
-            $hosts = array_values(array_unique(array_map(
-                fn($embedding) => (int) $embedding['courseid'],
-                enrol_state::get_host_embeddings($lpid)
-            )));
-            sort($hosts);
-            $this->hosts[$lpid] = $hosts;
+    public function courses_of_path(int $lpid): array {
+        $courses = enrol_state::get_node_courseids_of_learningpath($lpid);
+        foreach ($this->hosts_of_paths([$lpid])[$lpid] as $hostid) {
+            $courses[] = $hostid;
         }
-        return $this->hosts[$lpid];
+        return array_values(array_unique(array_map('intval', $courses)));
     }
 
     /**
@@ -144,14 +155,24 @@ class adele_adapter {
      * @return string[] Learning path id => name (missing paths are left out).
      */
     public function path_names(array $lpids): array {
+        return enrol_state::get_learningpath_names($lpids);
+    }
+
+    /**
+     * Whether a person holds any ADELE enrolment (target or host kind) in a course, in any state.
+     *
+     * @param int $courseid The course.
+     * @param int $userid The person.
+     * @return bool
+     */
+    public function has_adele_enrolment(int $courseid, int $userid): bool {
         global $DB;
-        $lpids = array_values(array_unique(array_map('intval', $lpids)));
-        if (!$lpids) {
-            return [];
-        }
-        [$insql, $params] = $DB->get_in_or_equal($lpids, SQL_PARAMS_NAMED, 'lp');
-        $names = $DB->get_records_select_menu('local_adele_learning_paths', "id {$insql}", $params, 'id', 'id, name');
-        return array_map('strval', $names);
+        return $DB->record_exists_sql(
+            "SELECT 1 FROM {user_enrolments} ue JOIN {enrol} e ON e.id = ue.enrolid
+              WHERE e.courseid = :courseid AND e.enrol = 'adele' AND e.customint2 IN (:kt, :kh) AND ue.userid = :userid",
+            ['courseid' => $courseid, 'userid' => $userid, 'kt' => instance_manager::KIND_TARGET,
+                'kh' => instance_manager::KIND_HOST]
+        );
     }
 
     /**
@@ -298,23 +319,5 @@ class adele_adapter {
             && (int) $row->status === ENROL_USER_ACTIVE
             && ((int) $row->timestart === 0 || (int) $row->timestart <= $now)
             && ((int) $row->timeend === 0 || (int) $row->timeend > $now);
-    }
-
-    /**
-     * Every learning path with its node courses, read once per request.
-     *
-     * @return array lpid => int[] course ids
-     */
-    private function node_courses(): array {
-        global $DB;
-        if ($this->nodecourses === null) {
-            $this->nodecourses = [];
-            $rs = $DB->get_recordset('local_adele_learning_paths', null, 'id', 'id, json');
-            foreach ($rs as $lp) {
-                $this->nodecourses[(int) $lp->id] = array_map('intval', host_policy::get_node_courseids($lp, '3'));
-            }
-            $rs->close();
-        }
-        return $this->nodecourses;
     }
 }

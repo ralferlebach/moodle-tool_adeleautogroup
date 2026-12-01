@@ -165,6 +165,16 @@ if ($allrules) {
             if (!$scope) {
                 $scope[] = get_string('filter_all', 'tool_adeleautogroup');
             }
+            if ((int) $rule->groupingid) {
+                $grouping = groups_get_grouping((int) $rule->groupingid);
+                $scope[] = $grouping && (int) $grouping->courseid === $courseid
+                    ? get_string('rule_grouping', 'tool_adeleautogroup') . ': ' . format_string($grouping->name)
+                    : html_writer::span(
+                        get_string('rule_groupingmissing', 'tool_adeleautogroup'),
+                        'badge bg-danger text-white',
+                        ['data-testid' => 'adeleautogroup-groupingmissing']
+                    );
+            }
         }
         $links = [];
         if ($canmanage) {
@@ -225,7 +235,11 @@ if ($alltargets) {
             ), get_string('repair', 'tool_adeleautogroup'));
         }
         $table->data[] = [
-            labels::target($target->mapkey, $structure ? $structure->pathnames : []),
+            html_writer::span(
+                labels::target($target->mapkey, $structure ? $structure->pathnames : []),
+                '',
+                ['data-targetid' => $target->id, 'data-status' => $target->status]
+            ),
             $group ? html_writer::link(new moodle_url('/group/members.php', ['group' => $group->id]), format_string($group->name))
                 : '-',
             get_string('targetstatus_' . $target->status, 'tool_adeleautogroup'),
@@ -280,12 +294,12 @@ if ($runs) {
     $table->head = [get_string('time'), get_string('run_origin', 'tool_adeleautogroup'), get_string('status'),
         get_string('count_created', 'tool_adeleautogroup'), get_string('count_added', 'tool_adeleautogroup'),
         get_string('count_removed', 'tool_adeleautogroup'), get_string('count_excluded', 'tool_adeleautogroup'),
-        get_string('count_blocked', 'tool_adeleautogroup')];
+        get_string('count_blocked', 'tool_adeleautogroup'), get_string('count_errors', 'tool_adeleautogroup')];
     $table->attributes['data-testid'] = 'adeleautogroup-runs';
     foreach ($runs as $run) {
         $status = s($run->status) . ($run->message ? ': ' . s($run->message) : '');
         $table->data[] = [userdate($run->timestart), s($run->origin), $status,
-            $run->created, $run->added, $run->removed, $run->excluded, $run->blocked];
+            $run->created, $run->added, $run->removed, $run->excluded, $run->blocked, $run->errors];
     }
     echo html_writer::table($table);
 }

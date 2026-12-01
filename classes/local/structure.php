@@ -57,9 +57,7 @@ class structure {
         $structure->courseid = $courseid;
         $structure->roles = ['target' => (int) $config->targetrole === 1, 'host' => (int) $config->hostrole === 1];
         if ((int) $config->targetrole === 1) {
-            foreach ($adapter->paths_with_node_course($courseid) as $lpid) {
-                $structure->targetpaths[$lpid] = $adapter->hosts_of_path($lpid);
-            }
+            $structure->targetpaths = $adapter->hosts_of_paths($adapter->paths_with_node_course($courseid));
         }
         if ((int) $config->hostrole === 1) {
             $structure->hostpaths = $adapter->paths_embedded_in($courseid);

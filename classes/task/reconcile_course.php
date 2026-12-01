@@ -63,5 +63,17 @@ class reconcile_course extends \core\task\adhoc_task {
         $data = $this->get_custom_data();
         $result = (new reconciler())->run((int) $data->courseid, (string) $data->origin, true, (int) $data->revision);
         mtrace("tool_adeleautogroup: course {$data->courseid}: {$result->status} " . json_encode($result->counts));
+        if ($result->more || $result->counts['errors']) {
+            // A portioned run (setting maxchanges) or people whose change was rolled back: the rest
+            // follows as a new task under the same revision (AG-03 retry, AG-04 portioned backfill).
+            // Not deduplicated against this very task (still queued while it runs); errors wait a
+            // minute so a lasting failure does not spin.
+            $task = new self();
+            $task->set_custom_data(['courseid' => (int) $data->courseid, 'revision' => (int) $data->revision,
+                'origin' => 'continue']);
+            $task->set_component('tool_adeleautogroup');
+            $task->set_next_run_time(time() + ($result->more ? 0 : 60));
+            \core\task\manager::queue_adhoc_task($task);
+        }
     }
 }

@@ -19,8 +19,13 @@ namespace tool_adeleautogroup\local;
 use tool_adeleautogroup\task\reconcile_course;
 
 /**
- * The state changing actions of the course page. The page checks sesskey and capabilities; the
- * checks are repeated here, so no other caller can skip them (T16).
+ * The state changing actions of the course page. The page checks POST, sesskey and capabilities;
+ * the capability checks are repeated here, so no other caller can skip them (T16).
+ *
+ * Every action that changes what a run would do goes through course_config::change() (course
+ * lock, revision). Activating, deactivating, deleting a rule and resetting an exception need an
+ * explicit confirmation; activating needs the confirmation under the preview of the current
+ * revision, and a valid enabled rule (audit 01.12.2026, AG-02/AG-05).
  *
  * @package    tool_adeleautogroup
  * @copyright  2026 Ralf Erlebach
@@ -31,12 +36,15 @@ class actions {
     const ACTIONS = ['activate', 'deactivate', 'runnow', 'togglerule', 'deleterule', 'resetexception',
         'toggletargetrole', 'togglehostrole'];
 
+    /** @var string[] The actions that need an explicit confirmation. */
+    const CONFIRM = ['activate', 'deactivate', 'deleterule', 'resetexception'];
+
     /**
      * Carry out an action.
      *
      * @param int $courseid The course.
      * @param string $action The action.
-     * @param array $params ruleid, memberid, confirm.
+     * @param array $params ruleid, memberid, confirm, revision.
      * @return string The message to show.
      */
     public static function perform(int $courseid, string $action, array $params = []): string {
@@ -47,15 +55,20 @@ class actions {
         if (!in_array($action, self::ACTIONS, true)) {
             throw new \moodle_exception('invalidaction', 'tool_adeleautogroup');
         }
+        if (in_array($action, self::CONFIRM, true) && empty($params['confirm'])) {
+            throw new \moodle_exception('needsconfirm', 'tool_adeleautogroup');
+        }
         $config = course_config::get_or_default($courseid);
         switch ($action) {
             case 'activate':
-                // Only from the confirmation under the preview (D10).
-                if (empty($params['confirm'])) {
-                    throw new \moodle_exception('activate_needsconfirm', 'tool_adeleautogroup');
+                // Only from the confirmation under the preview of the current revision (D07, D10).
+                if (!isset($params['revision']) || $params['revision'] === '' || $params['revision'] === null) {
+                    throw new \moodle_exception('previewstale', 'tool_adeleautogroup');
                 }
-                (new adele_adapter())->assert_available();
-                $config = course_config::activate($courseid);
+                $adapter = new adele_adapter();
+                $adapter->assert_available();
+                self::assert_configured($courseid, $adapter);
+                $config = course_config::activate($courseid, (int) $params['revision']);
                 reconcile_course::queue($courseid, (int) $config->revision, 'activation');
                 return get_string('activated', 'tool_adeleautogroup');
             case 'deactivate':
@@ -90,16 +103,44 @@ class actions {
                 self::requeue($courseid);
                 return get_string('changessaved');
             case 'resetexception':
-                $m = $DB->get_record('tool_adeleautogroup_member', ['id' => (int) ($params['memberid'] ?? 0),
-                    'courseid' => $courseid, 'status' => reconciler::EXCLUDED]);
-                if (!$m) {
-                    throw new \moodle_exception('invalidrecord', 'error');
-                }
-                self::reset_exception($m);
+                course_config::change($courseid, function () use ($DB, $courseid, $params) {
+                    // Read under the lock: only an exception of this course that is still one.
+                    $m = $DB->get_record('tool_adeleautogroup_member', ['id' => (int) ($params['memberid'] ?? 0),
+                        'courseid' => $courseid, 'status' => reconciler::EXCLUDED]);
+                    if (!$m) {
+                        throw new \moodle_exception('invalidrecord', 'error');
+                    }
+                    self::reset_exception($m);
+                });
                 self::requeue($courseid);
                 return get_string('exceptionreset', 'tool_adeleautogroup');
         }
         return '';
+    }
+
+    /**
+     * A course is activated only with at least one enabled rule, and every enabled rule valid for
+     * the course as it is now (no unconfigured activation).
+     *
+     * @param int $courseid The course.
+     * @param adele_adapter $adapter The read facade.
+     * @return void
+     */
+    public static function assert_configured(int $courseid, adele_adapter $adapter): void {
+        $enabled = rules::get_rules($courseid, true);
+        if (!$enabled) {
+            throw new \moodle_exception('activate_norules', 'tool_adeleautogroup');
+        }
+        $structure = structure::discover($courseid, course_config::get_or_default($courseid), $adapter);
+        foreach ($enabled as $rule) {
+            $errors = rules::validate($rule, $structure);
+            // Rules that disagree about removing block only the targets concerned (state policy,
+            // shown in the preview), not the activation.
+            unset($errors['removepolicy']);
+            if ($errors) {
+                throw new \moodle_exception('activate_invalidrule', 'tool_adeleautogroup', '', (int) $rule->id);
+            }
+        }
     }
 
     /**

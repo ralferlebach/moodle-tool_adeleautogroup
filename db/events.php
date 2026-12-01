@@ -69,5 +69,6 @@ $observers[] = [
 ];
 $observers[] = ['eventname' => '\core\event\group_member_added', 'callback' => '\tool_adeleautogroup\observer::group_member_added'];
 $observers[] = ['eventname' => '\core\event\group_deleted', 'callback' => '\tool_adeleautogroup\observer::group_deleted'];
+$observers[] = ['eventname' => '\core\event\grouping_deleted', 'callback' => '\tool_adeleautogroup\observer::grouping_deleted'];
 $observers[] = ['eventname' => '\core\event\course_deleted', 'callback' => '\tool_adeleautogroup\observer::course_deleted'];
 $observers[] = ['eventname' => '\core\event\user_deleted', 'callback' => '\tool_adeleautogroup\observer::user_deleted'];

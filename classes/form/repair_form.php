@@ -54,6 +54,13 @@ class repair_form extends \moodleform {
         $mform->setType('name', PARAM_TEXT);
         $mform->setDefault('name', $this->_customdata['name']);
         $mform->hideIf('name', 'repairmode', 'neq', 'create');
+        $mform->addElement(
+            'advcheckbox',
+            'confirmrepair',
+            get_string('repair_confirm', 'tool_adeleautogroup'),
+            get_string('repair_confirm_label', 'tool_adeleautogroup')
+        );
+        $mform->addRule('confirmrepair', get_string('required'), 'required', null, 'client');
         $this->add_action_buttons(true, get_string('repair', 'tool_adeleautogroup'));
     }
 
@@ -67,6 +74,9 @@ class repair_form extends \moodleform {
     public function validation($data, $files) {
         $errors = parent::validation($data, $files);
         $target = $this->_customdata['target'];
+        if (empty($data['confirmrepair'])) {
+            $errors['confirmrepair'] = get_string('required');
+        }
         if ($data['repairmode'] === 'link') {
             $group = groups_get_group((int) $data['groupid']);
             if (

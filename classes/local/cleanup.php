@@ -40,7 +40,7 @@ class cleanup {
             [$insql, $params] = $DB->get_in_or_equal($chunk);
             $DB->delete_records_select('tool_adeleautogroup_filter', "ruleid {$insql}", $params);
         }
-        foreach (['rule', 'target', 'struct', 'run', 'course'] as $table) {
+        foreach (['rule', 'target', 'struct', 'run', 'hold', 'course'] as $table) {
             $DB->delete_records('tool_adeleautogroup_' . $table, ['courseid' => $courseid]);
         }
     }
@@ -55,6 +55,37 @@ class cleanup {
         global $DB;
         self::sources($DB->get_fieldset_select('tool_adeleautogroup_member', 'id', 'userid = ?', [$userid]));
         $DB->delete_records('tool_adeleautogroup_member', ['userid' => $userid]);
+        $DB->delete_records('tool_adeleautogroup_hold', ['userid' => $userid]);
+    }
+
+    /**
+     * Ledger retention: member records of ended phases older than the setting ledgerretention
+     * (days, 0 = keep) are deleted with their sources. Active phases, manual exceptions and holds
+     * are never touched. A membership the tool created in a phase whose record is gone stays in its
+     * group and is no longer taken for the tool's own.
+     *
+     * @param int|null $now The time (tests).
+     * @return int How many records were deleted.
+     */
+    public static function expired_ledger(?int $now = null): int {
+        global $DB;
+        $days = (int) get_config('tool_adeleautogroup', 'ledgerretention');
+        if ($days <= 0) {
+            return 0;
+        }
+        $before = ($now ?? time()) - $days * DAYSECS;
+        $ids = $DB->get_fieldset_select(
+            'tool_adeleautogroup_member',
+            'id',
+            'status = :ended AND timemodified < :before',
+            ['ended' => reconciler::ENDED, 'before' => $before]
+        );
+        self::sources($ids);
+        foreach (array_chunk($ids, adele_adapter::CHUNK) as $chunk) {
+            [$insql, $params] = $DB->get_in_or_equal($chunk);
+            $DB->delete_records_select('tool_adeleautogroup_member', "id {$insql}", $params);
+        }
+        return count($ids);
     }
 
     /**

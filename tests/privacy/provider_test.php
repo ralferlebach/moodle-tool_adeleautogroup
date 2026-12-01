@@ -41,6 +41,10 @@ final class provider_test extends autogroup_testcase {
     private $group;
     /** @var int[] Two learners. */
     private $users;
+    /** @var int Path. */
+    private $lp;
+    /** @var int Host. */
+    private $h;
 
     /**
      * Two learners in a managed group.
@@ -51,13 +55,13 @@ final class provider_test extends autogroup_testcase {
         parent::setUp();
         $gen = $this->getDataGenerator();
         $this->z = $gen->create_course();
-        $h = $gen->create_course();
-        $lp = $this->path([(int) $this->z->id]);
-        $this->embed($lp, (int) $h->id);
+        $this->h = (int) $gen->create_course()->id;
+        $this->lp = $lp = $this->path([(int) $this->z->id]);
+        $this->embed($lp, $this->h);
         $this->group = $gen->create_group(['courseid' => $this->z->id]);
-        $this->users = [$this->learner($lp, (int) $h->id), $this->learner($lp, (int) $h->id)];
+        $this->users = [$this->learner($lp, $this->h), $this->learner($lp, $this->h)];
         $this->activate((int) $this->z->id);
-        $this->rule((int) $this->z->id, ['groupid' => $this->group->id, 'lpid' => $lp]);
+        $this->rule((int) $this->z->id, ['groupid' => $this->group->id, 'lpid' => $lp, 'removepolicy' => 1]);
         $this->run_course((int) $this->z->id);
     }
 
@@ -71,6 +75,7 @@ final class provider_test extends autogroup_testcase {
         $names = array_map(fn($i) => $i->get_name(), $items);
         $this->assertContains('tool_adeleautogroup_member', $names);
         $this->assertContains('tool_adeleautogroup_source', $names);
+        $this->assertContains('tool_adeleautogroup_hold', $names);
         $this->assertContains('core_group', $names);
     }
 
@@ -123,5 +128,79 @@ final class provider_test extends autogroup_testcase {
         $this->assertFalse($DB->record_exists('tool_adeleautogroup_source', []));
         $this->assertTrue($DB->record_exists('tool_adeleautogroup_course', ['courseid' => $this->z->id]), 'Config stays.');
         $this->assertCount(2, $this->members((int) $this->group->id), 'Group memberships belong to core_group.');
+    }
+
+    /**
+     * After the deletion of a person's records the automation leaves the person alone in the
+     * course while the ADELE enrolment lasts: no re-adding after a manual removal, no taking over of
+     * the old membership, no removal either; the hold is exported, and ends with the last ADELE
+     * enrolment - a later enrolment is a new start (audit 01.12.2026, AG-05).
+     *
+     * @return void
+     */
+    public function test_deletion_holds_the_automation(): void {
+        global $DB;
+        $context = \context_course::instance($this->z->id);
+        [$u0, $u1] = $this->users;
+        $user = \core_user::get_user($u0);
+        provider::delete_data_for_user(new approved_contextlist($user, 'tool_adeleautogroup', [$context->id]));
+        $this->assertTrue($DB->record_exists('tool_adeleautogroup_hold', ['courseid' => $this->z->id, 'userid' => $u0]));
+        $this->assertFalse($DB->record_exists('tool_adeleautogroup_hold', ['userid' => $u1]));
+
+        // Export: the hold.
+        provider::export_user_data(new approved_contextlist($user, 'tool_adeleautogroup', [$context->id]));
+        $data = writer::with_context($context)->get_data([get_string('pluginname', 'tool_adeleautogroup')]);
+        $this->assertNotEmpty($data->hold['since']);
+        $this->assertEquals([], $data->memberships);
+
+        // Runs and the sweep: no new record, the membership stays as it is.
+        $this->run_course((int) $this->z->id);
+        $this->run_sweep();
+        $this->assertNull($this->member((int) $this->group->id, $u0));
+        $this->assertContains($u0, $this->members((int) $this->group->id));
+
+        // Removed by hand: not added again.
+        groups_remove_member($this->group->id, $u0);
+        $this->run_course((int) $this->z->id);
+        $this->run_sweep();
+        $this->assertNotContains($u0, $this->members((int) $this->group->id));
+        $this->assertNull($this->member((int) $this->group->id, $u0));
+
+        // The ADELE enrolment ends: the hold ends with it; a new enrolment is a new start.
+        $this->unenrol($this->adele_ue($this->lp, (int) $this->z->id, $u0));
+        $this->run_course((int) $this->z->id);
+        $this->assertFalse($DB->record_exists('tool_adeleautogroup_hold', ['userid' => $u0]));
+        $this->grant($this->lp, $u0);
+        $this->run_course((int) $this->z->id);
+        $this->assertContains($u0, $this->members((int) $this->group->id));
+        $this->assertEquals('managed', $this->member((int) $this->group->id, $u0)->status);
+    }
+
+    /**
+     * A person without an ADELE enrolment in the course gets no hold: there is nothing to hold.
+     * The old marker of the tool is never taken for the tool's own again.
+     *
+     * @return void
+     */
+    public function test_deletion_without_adele_enrolment(): void {
+        global $DB;
+        $context = \context_course::instance($this->z->id);
+        $u1 = $this->users[1];
+        $this->getDataGenerator()->enrol_user($u1, $this->z->id, 'student', 'manual');
+        $this->unenrol($this->adele_ue($this->lp, (int) $this->z->id, $u1));
+        $this->run_course((int) $this->z->id);
+        // Removal on: the phase ended with the enrolment.
+        $this->assertNotContains($u1, $this->members((int) $this->group->id));
+        groups_add_member($this->group->id, $u1, 'tool_adeleautogroup', (int) $this->member((int) $this->group->id, $u1)->id);
+        provider::delete_data_for_users(new approved_userlist($context, 'tool_adeleautogroup', [$u1]));
+        $this->assertFalse($DB->record_exists('tool_adeleautogroup_hold', ['userid' => $u1]));
+
+        $this->grant($this->lp, $u1);
+        $this->run_course((int) $this->z->id);
+        $m = $this->member((int) $this->group->id, $u1);
+        $this->assertEquals('foreign', $m->status, 'The marker left behind is not the tool\'s own.');
+        $this->unenrol($this->adele_ue($this->lp, (int) $this->z->id, $u1));
+        $this->run_course((int) $this->z->id);
+        $this->assertContains($u1, $this->members((int) $this->group->id));
     }
 }

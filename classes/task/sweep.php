@@ -71,6 +71,12 @@ class sweep extends \core\task\scheduled_task {
             try {
                 $result = $reconciler->run($courseid, 'sweep', true);
                 mtrace("tool_adeleautogroup: course {$courseid}: {$result->status} " . json_encode($result->counts));
+                if ($result->more) {
+                    // A large course is done in portions (setting maxchanges): the rest as a task,
+                    // so one course does not hold the sweep (AG-04).
+                    $config = \tool_adeleautogroup\local\course_config::get($courseid);
+                    \tool_adeleautogroup\task\reconcile_course::queue($courseid, (int) $config->revision, 'continue');
+                }
             } catch (adapter_unavailable $e) {
                 // The same for every course: stop, retry with the next sweep.
                 mtrace('tool_adeleautogroup: ADELE not readable, sweep stopped: ' . $e->a);
@@ -84,6 +90,10 @@ class sweep extends \core\task\scheduled_task {
         }
         if ($done === count($order)) {
             set_config('sweepcursor', 0, 'tool_adeleautogroup');
+        }
+        $expired = \tool_adeleautogroup\local\cleanup::expired_ledger();
+        if ($expired) {
+            mtrace("tool_adeleautogroup: {$expired} records of ended phases past the retention deleted");
         }
     }
 }

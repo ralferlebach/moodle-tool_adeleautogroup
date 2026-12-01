@@ -23,6 +23,9 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+use tool_adeleautogroup\local\actions;
+use tool_adeleautogroup\local\adele_adapter;
+use tool_adeleautogroup\local\course_config;
 use tool_adeleautogroup\local\labels;
 use tool_adeleautogroup\local\reconciler;
 
@@ -46,7 +49,18 @@ $PAGE->set_pagelayout('admin');
 $PAGE->set_title(get_string('preview', 'tool_adeleautogroup'));
 $PAGE->set_heading(format_string($course->fullname, true, ['context' => $context]));
 
-$result = (new reconciler())->run($courseid, 'preview', false);
+// The revision the preview is made for, read before computing it: the confirmation below can only
+// activate this very configuration; any change since raises the revision and the activation is
+// refused (D07, D10).
+$revision = (int) course_config::get_or_default($courseid)->revision;
+$adapter = new adele_adapter();
+$result = (new reconciler($adapter))->run($courseid, 'preview', false);
+$configerror = '';
+try {
+    actions::assert_configured($courseid, $adapter);
+} catch (moodle_exception $e) {
+    $configerror = $e->getMessage();
+}
 
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('preview', 'tool_adeleautogroup'));
@@ -101,12 +115,20 @@ if ($total) {
     echo $OUTPUT->notification(get_string('preview_nothing', 'tool_adeleautogroup'), 'info');
 }
 
-if ($activate) {
+if ($activate && $configerror !== '') {
+    echo $OUTPUT->notification($configerror, 'error');
+    echo $OUTPUT->single_button($back, get_string('back'), 'get');
+} else if ($activate) {
     echo $OUTPUT->confirm(
         get_string('activate_confirm', 'tool_adeleautogroup'),
-        new moodle_url('/admin/tool/adeleautogroup/action.php', ['courseid' => $courseid, 'action' => 'activate',
-            'confirm' => 1, 'sesskey' => sesskey()]),
-        $back
+        new single_button(
+            new moodle_url('/admin/tool/adeleautogroup/action.php', ['courseid' => $courseid,
+            'action' => 'activate', 'confirm' => 1, 'revision' => $revision, 'sesskey' => sesskey()]),
+            get_string('continue'),
+            'post',
+            single_button::BUTTON_PRIMARY
+        ),
+        new single_button($back, get_string('cancel'), 'get')
     );
 } else {
     echo $OUTPUT->single_button($back, get_string('back'), 'get');

@@ -21,8 +21,13 @@ namespace tool_adeleautogroup\local;
  *
  * A course without a row is not configured and inactive. Nothing - an enrolment, another course,
  * installation, upgrade, restore - activates a course; only {@see activate()}, called on a user's
- * explicit confirmation. Every activation and deactivation raises the revision: a task queued
- * under an older revision ends without touching a group (T22).
+ * explicit confirmation of the preview of the current revision.
+ *
+ * Every change that bears on what a run would do - activation, deactivation, roles, rules, repair,
+ * resetting an exception - is made under the course lock and raises the revision ({@see change()}):
+ * a task queued under an older revision ends without touching a group (T22), a run in progress
+ * finishes before the change, and a preview made before the change cannot activate the course any
+ * more (audit 01.12.2026, AG-02/AG-04).
  *
  * @package    tool_adeleautogroup
  * @copyright  2026 Ralf Erlebach
@@ -77,35 +82,67 @@ class course_config {
      * @return \stdClass The configuration.
      */
     public static function set_roles(int $courseid, bool $targetrole, bool $hostrole): \stdClass {
-        global $DB, $USER;
-        $now = time();
-        $config = self::get($courseid);
-        if (!$config) {
-            $config = (object) [
-                'courseid' => $courseid, 'enabled' => 0, 'revision' => 0, 'timeenabled' => 0,
-                'timecreated' => $now,
-            ];
-        }
-        $config->targetrole = $targetrole ? 1 : 0;
-        $config->hostrole = $hostrole ? 1 : 0;
-        $config->usermodified = (int) $USER->id;
-        $config->timemodified = $now;
-        if (empty($config->id)) {
-            $config->id = $DB->insert_record(self::TABLE, $config);
-        } else {
-            $DB->update_record(self::TABLE, $config);
-        }
-        return self::get($courseid);
+        global $DB;
+        return self::change($courseid, function (\stdClass $config) use ($DB, $targetrole, $hostrole) {
+            $DB->update_record(self::TABLE, (object) ['id' => $config->id, 'targetrole' => $targetrole ? 1 : 0,
+                'hostrole' => $hostrole ? 1 : 0]);
+            return null;
+        }) ?? self::get($courseid);
     }
 
     /**
-     * Activate the automation of a course, on a user's explicit confirmation.
+     * Make a change that bears on what a run would do: under the course lock, then raise the
+     * revision. Creates the configuration row (inactive) if there is none.
      *
      * @param int $courseid The course.
+     * @param callable $change Called with the configuration row; its return value is returned.
+     * @return mixed What the change returned.
+     */
+    public static function change(int $courseid, callable $change) {
+        global $DB, $USER;
+        $lock = lock::course($courseid);
+        try {
+            $config = self::ensure_row($courseid);
+            $result = $change($config);
+            $DB->update_record(self::TABLE, (object) ['id' => $config->id,
+                'revision' => (int) $DB->get_field(self::TABLE, 'revision', ['id' => $config->id]) + 1,
+                'usermodified' => (int) $USER->id, 'timemodified' => time()]);
+        } finally {
+            $lock->release();
+        }
+        return $result;
+    }
+
+    /**
+     * The configuration row, created inactive with the defaults if there is none.
+     *
+     * @param int $courseid The course.
+     * @return \stdClass
+     */
+    private static function ensure_row(int $courseid): \stdClass {
+        global $DB, $USER;
+        $config = self::get($courseid);
+        if ($config) {
+            return $config;
+        }
+        $now = time();
+        $config = (object) ['courseid' => $courseid, 'enabled' => 0, 'targetrole' => 1, 'hostrole' => 0, 'revision' => 0,
+            'timeenabled' => 0, 'usermodified' => (int) $USER->id, 'timecreated' => $now, 'timemodified' => $now];
+        $config->id = $DB->insert_record(self::TABLE, $config);
+        return $config;
+    }
+
+    /**
+     * Activate the automation of a course, on a user's explicit confirmation of the preview made
+     * for the given revision. A change since that preview raised the revision: refused (D07, D10).
+     *
+     * @param int $courseid The course.
+     * @param int|null $previewrevision The revision the confirmed preview was made for; null only
+     *     for callers that check it themselves (tests, CLI).
      * @return \stdClass The configuration with the new revision.
      */
-    public static function activate(int $courseid): \stdClass {
-        return self::switch($courseid, true);
+    public static function activate(int $courseid, ?int $previewrevision = null): \stdClass {
+        return self::switch($courseid, true, $previewrevision);
     }
 
     /**
@@ -124,13 +161,17 @@ class course_config {
      *
      * @param int $courseid The course.
      * @param bool $on On or off.
+     * @param int|null $previewrevision See {@see activate()}.
      * @return \stdClass
      */
-    private static function switch(int $courseid, bool $on): \stdClass {
+    private static function switch(int $courseid, bool $on, ?int $previewrevision = null): \stdClass {
         global $DB, $USER;
         $lock = lock::course($courseid);
         try {
-            $config = self::get($courseid) ?? self::set_roles($courseid, true, false);
+            $config = self::ensure_row($courseid);
+            if ($on && $previewrevision !== null && $previewrevision !== (int) $config->revision) {
+                throw new \moodle_exception('previewstale', 'tool_adeleautogroup');
+            }
             $config->enabled = $on ? 1 : 0;
             $config->revision = (int) $config->revision + 1;
             if ($on) {

@@ -62,6 +62,20 @@ if ($hassiteconfig) {
         20,
         PARAM_INT
     ));
+    $settings->add(new admin_setting_configtext(
+        'tool_adeleautogroup/maxchanges',
+        get_string('maxchanges', 'tool_adeleautogroup'),
+        get_string('maxchanges_desc', 'tool_adeleautogroup'),
+        1000,
+        PARAM_INT
+    ));
+    $settings->add(new admin_setting_configtext(
+        'tool_adeleautogroup/ledgerretention',
+        get_string('ledgerretention', 'tool_adeleautogroup'),
+        get_string('ledgerretention_desc', 'tool_adeleautogroup'),
+        365,
+        PARAM_INT
+    ));
     $ADMIN->add('tool_adeleautogroup_category', $settings);
 }
 

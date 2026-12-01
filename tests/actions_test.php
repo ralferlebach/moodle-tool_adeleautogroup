@@ -60,21 +60,43 @@ final class actions_test extends autogroup_testcase {
     }
 
     /**
+     * The revision a preview of the course would be made for now.
+     *
+     * @return int
+     */
+    private function revision(): int {
+        return (int) course_config::get_or_default((int) $this->z->id)->revision;
+    }
+
+    /**
+     * A valid enabled rule in Z.
+     *
+     * @return int The rule.
+     */
+    private function configure(): int {
+        course_config::set_roles((int) $this->z->id, true, false);
+        return $this->rule((int) $this->z->id, ['mode' => 'per_path']);
+    }
+
+    /**
      * Without both capabilities nothing happens; a non-editing teacher may only look (T16).
      *
      * @return void
      */
     public function test_capabilities(): void {
+        $this->configure();
         $gen = $this->getDataGenerator();
         $teacher = $gen->create_user();
         $gen->enrol_user($teacher->id, $this->z->id, 'teacher');
         $editor = $gen->create_user();
         $gen->enrol_user($editor->id, $this->z->id, 'editingteacher');
         $context = \context_course::instance($this->z->id);
+        $activate = fn(int $courseid) => actions::perform($courseid, 'activate', ['confirm' => 1,
+            'revision' => (int) course_config::get_or_default($courseid)->revision]);
 
         $this->setUser($teacher);
         $this->assertFalse(has_capability('tool/adeleautogroup:view', $context));
-        $this->assert_throws(fn() => actions::perform((int) $this->z->id, 'activate', ['confirm' => 1]));
+        $this->assert_throws(fn() => $activate((int) $this->z->id), 'nopermissions');
         $this->assertFalse(course_config::is_active((int) $this->z->id));
 
         $this->setUser($editor);
@@ -83,32 +105,102 @@ final class actions_test extends autogroup_testcase {
         $roleid = (int) $GLOBALS['DB']->get_field('role', 'id', ['shortname' => 'editingteacher']);
         assign_capability('moodle/course:managegroups', CAP_PROHIBIT, $roleid, $context->id, true);
         accesslib_clear_all_caches_for_unit_testing();
-        $this->assert_throws(fn() => actions::perform((int) $this->z->id, 'activate', ['confirm' => 1]));
+        $this->assert_throws(fn() => $activate((int) $this->z->id), 'nopermissions');
         assign_capability('moodle/course:managegroups', CAP_INHERIT, $roleid, $context->id, true);
         accesslib_clear_all_caches_for_unit_testing();
 
         // In another course the editor has nothing.
-        $this->assert_throws(fn() => actions::perform((int) $this->other->id, 'activate', ['confirm' => 1]));
+        $this->assert_throws(fn() => $activate((int) $this->other->id), 'nopermissions');
+        // A learner neither.
+        $learner = $gen->create_user();
+        $gen->enrol_user($learner->id, $this->z->id, 'student');
+        $this->setUser($learner);
+        $this->assert_throws(fn() => $activate((int) $this->z->id), 'nopermissions');
+        $this->assert_throws(fn() => actions::perform((int) $this->z->id, 'runnow'), 'nopermissions');
 
-        actions::perform((int) $this->z->id, 'activate', ['confirm' => 1]);
+        $this->setUser($editor);
+        $activate((int) $this->z->id);
         $this->assertTrue(course_config::is_active((int) $this->z->id));
     }
 
     /**
-     * An activation needs the confirmation and queues the first run (D10).
+     * An activation needs the confirmation under the preview of the current revision, an enabled
+     * valid rule, and queues the first run (D10; audit 01.12.2026, AG-02).
      *
      * @return void
      */
     public function test_activation_needs_confirmation(): void {
-        $this->assert_throws(fn() => actions::perform((int) $this->z->id, 'activate'));
-        $this->assertFalse(course_config::is_active((int) $this->z->id));
-        actions::perform((int) $this->z->id, 'activate', ['confirm' => 1]);
-        $this->assertTrue(course_config::is_active((int) $this->z->id));
+        $z = (int) $this->z->id;
+        // Unconfigured: no rule.
+        course_config::set_roles($z, true, false);
+        $this->assert_throws(
+            fn() => actions::perform($z, 'activate', ['confirm' => 1, 'revision' => $this->revision()]),
+            'activate_norules'
+        );
+        $ruleid = $this->rule($z, ['mode' => 'per_path']);
+
+        // No confirmation, no revision: refused.
+        $this->assert_throws(fn() => actions::perform($z, 'activate'), 'needsconfirm');
+        $this->assert_throws(fn() => actions::perform($z, 'activate', ['confirm' => 1]), 'previewstale');
+        $this->assert_throws(fn() => actions::perform($z, 'activate', ['confirm' => 1, 'revision' => '']), 'previewstale');
+
+        // A preview, then a change of the configuration: the old preview cannot activate.
+        $previewed = $this->revision();
+        \tool_adeleautogroup\local\rules::set_enabled(\tool_adeleautogroup\local\rules::get_rule($z, $ruleid), true);
+        $this->assertGreaterThan($previewed, $this->revision(), 'Every change raises the revision.');
+        $this->assert_throws(
+            fn() => actions::perform($z, 'activate', ['confirm' => 1, 'revision' => $previewed]),
+            'previewstale'
+        );
+        $this->assertFalse(course_config::is_active($z));
+
+        // An enabled rule that is no longer valid: refused.
+        $group = $this->getDataGenerator()->create_group(['courseid' => $z]);
+        $broken = $this->rule($z, ['groupid' => $group->id, 'lpid' => $this->lp]);
+        groups_delete_group($group->id);
+        $this->assert_throws(
+            fn() => actions::perform($z, 'activate', ['confirm' => 1, 'revision' => $this->revision()]),
+            'activate_invalidrule'
+        );
+        actions::perform($z, 'deleterule', ['ruleid' => $broken, 'confirm' => 1]);
+
+        actions::perform($z, 'activate', ['confirm' => 1, 'revision' => $this->revision()]);
+        $this->assertTrue(course_config::is_active($z));
         $this->assertCount(1, \core\task\manager::get_adhoc_tasks(reconcile_course::class));
-        actions::perform((int) $this->z->id, 'deactivate');
-        $this->assertFalse(course_config::is_active((int) $this->z->id));
-        $this->assert_throws(fn() => actions::perform((int) $this->z->id, 'runnow'));
-        $this->assert_throws(fn() => actions::perform((int) $this->z->id, 'nosuchaction'));
+        $this->assert_throws(fn() => actions::perform($z, 'deactivate'), 'needsconfirm');
+        $this->assertTrue(course_config::is_active($z));
+        actions::perform($z, 'deactivate', ['confirm' => 1]);
+        $this->assertFalse(course_config::is_active($z));
+        $this->assert_throws(fn() => actions::perform($z, 'runnow'), 'notactive');
+        $this->assert_throws(fn() => actions::perform($z, 'nosuchaction'), 'invalidaction');
+    }
+
+    /**
+     * Deleting a rule and resetting an exception need the confirmation; every change of rules
+     * and roles raises the revision (audit 01.12.2026, AG-04/AG-05).
+     *
+     * @return void
+     */
+    public function test_confirmation_and_revision(): void {
+        $z = (int) $this->z->id;
+        $ruleid = $this->configure();
+        $revisions = [$this->revision()];
+        actions::perform($z, 'togglerule', ['ruleid' => $ruleid]);
+        $revisions[] = $this->revision();
+        actions::perform($z, 'toggletargetrole');
+        $revisions[] = $this->revision();
+        actions::perform($z, 'togglehostrole');
+        $revisions[] = $this->revision();
+        for ($i = 1; $i < count($revisions); $i++) {
+            $this->assertGreaterThan($revisions[$i - 1], $revisions[$i], 'Every change raises the revision.');
+        }
+
+        $this->assert_throws(fn() => actions::perform($z, 'deleterule', ['ruleid' => $ruleid]), 'needsconfirm');
+        $this->assertNotNull(\tool_adeleautogroup\local\rules::get_rule($z, $ruleid));
+        $before = $this->revision();
+        actions::perform($z, 'deleterule', ['ruleid' => $ruleid, 'confirm' => 1]);
+        $this->assertNull(\tool_adeleautogroup\local\rules::get_rule($z, $ruleid) ?: null);
+        $this->assertGreaterThan($before, $this->revision());
     }
 
     /**
@@ -127,10 +219,10 @@ final class actions_test extends autogroup_testcase {
         $memberid = (int) $this->member((int) $group->id, $userid)->id;
 
         foreach (
-            ['togglerule' => ['ruleid' => $ruleid], 'deleterule' => ['ruleid' => $ruleid],
-                'resetexception' => ['memberid' => $memberid]] as $action => $params
+            ['togglerule' => ['ruleid' => $ruleid], 'deleterule' => ['ruleid' => $ruleid, 'confirm' => 1],
+                'resetexception' => ['memberid' => $memberid, 'confirm' => 1]] as $action => $params
         ) {
-            $this->assert_throws(fn() => actions::perform((int) $this->z->id, $action, $params));
+            $this->assert_throws(fn() => actions::perform((int) $this->z->id, $action, $params), 'invalidrecord');
         }
         $this->assertNotNull(\tool_adeleautogroup\local\rules::get_rule((int) $this->other->id, $ruleid));
         $this->assertEquals(reconciler::EXCLUDED, $this->member((int) $group->id, $userid)->status);
@@ -152,8 +244,13 @@ final class actions_test extends autogroup_testcase {
         $m = $this->member((int) $group->id, $userid);
         $this->assertEquals(reconciler::EXCLUDED, $m->status);
 
+        $this->assert_throws(
+            fn() => actions::perform((int) $this->z->id, 'resetexception', ['memberid' => $m->id]),
+            'needsconfirm'
+        );
+        $this->assertEquals(reconciler::EXCLUDED, $this->member((int) $group->id, $userid)->status);
         $sink = $this->redirectEvents();
-        actions::perform((int) $this->z->id, 'resetexception', ['memberid' => $m->id]);
+        actions::perform((int) $this->z->id, 'resetexception', ['memberid' => $m->id, 'confirm' => 1]);
         $events = array_filter($sink->get_events(), fn($e) => $e instanceof event\exception_reset);
         $sink->close();
         $this->assertCount(1, $events);
@@ -167,17 +264,18 @@ final class actions_test extends autogroup_testcase {
     }
 
     /**
-     * Assert that a call throws a Moodle exception, and carry on.
+     * Assert that a call throws a Moodle exception with the given error code, and carry on.
      *
      * @param callable $call The call.
+     * @param string $errorcode The expected error code.
      * @return void
      */
-    private function assert_throws(callable $call): void {
+    private function assert_throws(callable $call, string $errorcode): void {
         try {
             $call();
-            $this->fail('An exception was expected.');
+            $this->fail("The exception {$errorcode} was expected.");
         } catch (\moodle_exception $e) {
-            $this->assertNotEmpty($e->errorcode);
+            $this->assertEquals($errorcode, $e->errorcode, $e->getMessage());
         }
     }
 }

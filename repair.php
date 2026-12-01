@@ -40,6 +40,11 @@ require_capability('tool/adeleautogroup:manage', $context);
 require_capability('moodle/course:managegroups', $context);
 
 $target = $DB->get_record('tool_adeleautogroup_target', ['id' => $targetid, 'courseid' => $courseid], '*', MUST_EXIST);
+if (!in_array($target->status, [targets::MISSING, targets::CONFLICT], true)) {
+    // Only a target whose group is missing or whose name is taken can be repaired; a working one
+    // keeps its ownership records and exceptions (AG-02).
+    throw new moodle_exception('repair_notneeded', 'tool_adeleautogroup');
+}
 $url = new moodle_url('/admin/tool/adeleautogroup/repair.php', ['courseid' => $courseid, 'targetid' => $targetid]);
 $back = new moodle_url('/admin/tool/adeleautogroup/index.php', ['courseid' => $courseid]);
 $PAGE->set_url($url);
@@ -54,11 +59,16 @@ if ($form->is_cancelled()) {
     redirect($back);
 }
 if ($data = $form->get_data()) {
-    if ($data->repairmode === 'link') {
-        targets::link($target, (int) $data->groupid);
-    } else {
-        targets::recreate($target, trim($data->name));
-    }
+    // Under the course lock and with a new revision, like every change of the configuration; the
+    // target is read again there (a parallel repair finds it repaired and is refused).
+    course_config::change($courseid, function () use ($DB, $target, $data) {
+        $current = $DB->get_record('tool_adeleautogroup_target', ['id' => $target->id], '*', MUST_EXIST);
+        if ($data->repairmode === 'link') {
+            targets::link($current, (int) $data->groupid);
+        } else {
+            targets::recreate($current, trim($data->name));
+        }
+    });
     $config = course_config::get($courseid);
     if ($config && (int) $config->enabled === 1) {
         reconcile_course::queue($courseid, (int) $config->revision, 'manual');

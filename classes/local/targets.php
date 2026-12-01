@@ -84,17 +84,35 @@ class targets {
     /**
      * Bring the targets of the specs into being, or - in a preview - say what would happen.
      *
+     * The groups and groupings of the course and the names of the host courses are read once for
+     * all targets (AG-04: no query per target).
+     *
      * @param int $courseid The course.
      * @param \stdClass[] $specs resolver::resolve().
      * @param string[] $pathnames lpid => name, for initial names.
      * @param bool $apply False for a preview: nothing is written.
      * @param array $counts Counters, created and blocked are raised here.
      * @return \stdClass[] mapkey => target {record fields..., state, name, spec}; state is ok, new,
-     *     missing, conflict or policy - only "ok" is reconciled.
+     *     missing, conflict, grouping or policy - only "ok" (and "new" in a preview) is reconciled.
      */
     public static function provide(int $courseid, array $specs, array $pathnames, bool $apply, array &$counts): array {
-        global $DB;
         $existing = self::get_all($courseid);
+        $groups = groups_get_all_groups($courseid);
+        $groupings = groups_get_all_groupings($courseid);
+        $byname = [];
+        foreach ($groups as $group) {
+            $byname[$group->name] = $group;
+        }
+        $hostids = [];
+        foreach (array_keys($specs) as $mapkey) {
+            $parts = explode(':', $mapkey);
+            if ($parts[0] === 'h') {
+                $hostids[] = (int) $parts[1];
+            } else if ($parts[0] === 'ph') {
+                $hostids[] = (int) $parts[2];
+            }
+        }
+        names::preload_hosts($hostids);
         $result = [];
         foreach ($specs as $mapkey => $spec) {
             $target = $existing[$mapkey] ?? null;
@@ -103,8 +121,8 @@ class targets {
             if ($spec->conflict) {
                 $state = 'policy';
             } else if ($target && $target->status === self::OK) {
-                $group = groups_get_group((int) $target->groupid);
-                if (!$group || (int) $group->courseid !== $courseid) {
+                $group = $groups[(int) $target->groupid] ?? null;
+                if (!$group) {
                     // Deleted behind our back without the event having been seen: same as the event.
                     if ($apply) {
                         self::mark_missing($target);
@@ -117,8 +135,8 @@ class targets {
             } else if ($target && $target->status === self::MISSING) {
                 $state = self::MISSING;
             } else if ($spec->kind === 'existing') {
-                $group = groups_get_group($spec->groupid);
-                if (!$group || (int) $group->courseid !== $courseid) {
+                $group = $groups[(int) $spec->groupid] ?? null;
+                if (!$group) {
                     $state = self::MISSING;
                 } else {
                     $name = $group->name;
@@ -129,9 +147,14 @@ class targets {
                         $state = 'new';
                     }
                 }
+            } else if ((int) $spec->groupingid && !isset($groupings[(int) $spec->groupingid])) {
+                // The rule's grouping was deleted: no new group until the rule is repaired - neither
+                // without the grouping nor with a grouping created again on the tool's own (L03, L04).
+                $state = 'grouping';
+                $name = names::group($mapkey, $pathnames);
             } else {
                 $name = names::group($mapkey, $pathnames);
-                $taken = groups_get_group_by_name($courseid, $name);
+                $taken = $byname[$name] ?? null;
                 if ($target && $target->status === self::CONFLICT && !$taken) {
                     // The name became free in the meantime: still a conflict to be resolved by
                     // hand - the tool does not decide on its own what was meant.
@@ -145,13 +168,12 @@ class targets {
                     $state = $apply ? 'ok' : 'new';
                     if ($apply) {
                         $target = self::create_group($courseid, $mapkey, $spec, $name);
-                        $counts['created']++;
-                    } else {
-                        $counts['created']++;
+                        $byname[$name] = (object) ['id' => $target->groupid, 'name' => $name];
                     }
+                    $counts['created']++;
                 }
             }
-            if (in_array($state, [self::MISSING, self::CONFLICT, 'policy'], true)) {
+            if (in_array($state, [self::MISSING, self::CONFLICT, 'policy', 'grouping'], true)) {
                 $counts['blocked']++;
             }
             $result[$mapkey] = (object) [
@@ -192,7 +214,8 @@ class targets {
         } else {
             $target = self::store($courseid, $mapkey, $spec, $groupid, 'created');
         }
-        if ($spec->groupingid && groups_get_grouping($spec->groupingid)) {
+        $grouping = $spec->groupingid ? groups_get_grouping($spec->groupingid) : null;
+        if ($grouping && (int) $grouping->courseid === $courseid) {
             groups_assign_grouping($spec->groupingid, $groupid);
             $DB->set_field(self::TABLE, 'groupingid', $spec->groupingid, ['id' => $target->id]);
         }
@@ -209,6 +232,7 @@ class targets {
      */
     public static function link(\stdClass $target, int $groupid): void {
         global $DB;
+        self::assert_needs_repair($target);
         $group = groups_get_group($groupid);
         if (
             !$group || (int) $group->courseid !== (int) $target->courseid
@@ -230,9 +254,25 @@ class targets {
      * @return void
      */
     public static function recreate(\stdClass $target, string $name): void {
+        self::assert_needs_repair($target);
         $spec = (object) ['groupingid' => (int) $target->groupingid, 'lpid' => $target->lpid, 'hostid' => $target->hostid];
         self::forget_members($target);
         self::create_group((int) $target->courseid, $target->mapkey, $spec, names::unique((int) $target->courseid, $name));
+    }
+
+    /**
+     * A repair is for a target whose group is missing or whose name is taken - never for a working
+     * one, whose ownership records and exceptions it would otherwise throw away (AG-02).
+     *
+     * @param \stdClass $target The target record, read again here.
+     * @return void
+     */
+    private static function assert_needs_repair(\stdClass $target): void {
+        global $DB;
+        $status = $DB->get_field(self::TABLE, 'status', ['id' => $target->id]);
+        if (!in_array($status, [self::MISSING, self::CONFLICT], true)) {
+            throw new \moodle_exception('repair_notneeded', 'tool_adeleautogroup');
+        }
     }
 
     /**

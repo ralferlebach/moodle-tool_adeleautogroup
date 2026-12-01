@@ -61,6 +61,11 @@ class provider implements
             'lpid' => 'privacy:metadata:source:lpid',
             'hostid' => 'privacy:metadata:source:hostid',
         ], 'privacy:metadata:source');
+        $collection->add_database_table('tool_adeleautogroup_hold', [
+            'courseid' => 'privacy:metadata:hold:courseid',
+            'userid' => 'privacy:metadata:hold:userid',
+            'timecreated' => 'privacy:metadata:hold:timecreated',
+        ], 'privacy:metadata:hold');
         $collection->add_database_table('tool_adeleautogroup_course', [
             'usermodified' => 'privacy:metadata:usermodified',
             'timemodified' => 'privacy:metadata:timemodified',
@@ -82,7 +87,8 @@ class provider implements
     public static function get_contexts_for_userid(int $userid): contextlist {
         $contextlist = new contextlist();
         $params = ['level' => CONTEXT_COURSE, 'userid' => $userid];
-        foreach (['member' => 'userid', 'course' => 'usermodified', 'rule' => 'usermodified'] as $table => $field) {
+        $sources = ['member' => 'userid', 'hold' => 'userid', 'course' => 'usermodified', 'rule' => 'usermodified'];
+        foreach ($sources as $table => $field) {
             $contextlist->add_from_sql(
                 "SELECT ctx.id
                    FROM {tool_adeleautogroup_{$table}} t
@@ -107,6 +113,7 @@ class provider implements
         }
         $params = ['courseid' => $context->instanceid];
         $userlist->add_from_sql('userid', 'SELECT userid FROM {tool_adeleautogroup_member} WHERE courseid = :courseid', $params);
+        $userlist->add_from_sql('userid', 'SELECT userid FROM {tool_adeleautogroup_hold} WHERE courseid = :courseid', $params);
         $userlist->add_from_sql(
             'usermodified',
             'SELECT usermodified FROM {tool_adeleautogroup_course} WHERE courseid = :courseid',
@@ -161,10 +168,12 @@ class provider implements
             foreach ($DB->get_records('tool_adeleautogroup_rule', ['courseid' => $courseid, 'usermodified' => $userid]) as $rule) {
                 $changes[] = ['what' => 'rule ' . $rule->id, 'timemodified' => transform::datetime($rule->timemodified)];
             }
-            if ($memberships || $changes) {
+            $hold = $DB->get_record('tool_adeleautogroup_hold', ['courseid' => $courseid, 'userid' => $userid]);
+            $holdinfo = $hold ? ['since' => transform::datetime($hold->timecreated)] : null;
+            if ($memberships || $changes || $holdinfo) {
                 writer::with_context($context)->export_data(
                     [get_string('pluginname', 'tool_adeleautogroup')],
-                    (object) ['memberships' => $memberships, 'changes' => $changes]
+                    (object) ['memberships' => $memberships, 'changes' => $changes, 'hold' => $holdinfo]
                 );
             }
         }
@@ -183,7 +192,7 @@ class provider implements
         }
         $courseid = (int) $context->instanceid;
         $userids = $DB->get_fieldset_select('tool_adeleautogroup_member', 'DISTINCT userid', 'courseid = ?', [$courseid]);
-        cleanup::users_in_course($courseid, $userids);
+        self::hold_and_forget($courseid, array_map('intval', $userids));
         $DB->set_field('tool_adeleautogroup_course', 'usermodified', 0, ['courseid' => $courseid]);
         $DB->set_field('tool_adeleautogroup_rule', 'usermodified', 0, ['courseid' => $courseid]);
     }
@@ -228,7 +237,7 @@ class provider implements
         if (!$userids) {
             return;
         }
-        cleanup::users_in_course($courseid, $userids);
+        self::hold_and_forget($courseid, array_map('intval', $userids));
         [$insql, $params] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'u');
         $params['courseid'] = $courseid;
         foreach (['course', 'rule'] as $table) {
@@ -240,5 +249,35 @@ class provider implements
                 $params
             );
         }
+    }
+
+    /**
+     * Forget the people's records in a course - and keep the automation away from them there.
+     *
+     * Without its records the tool would read a person removed by hand as a newcomer and add them
+     * again, or take the person's membership for nobody's (audit 01.12.2026, AG-05). So a person
+     * who still holds an ADELE enrolment in the course gets a hold: the bare fact (course, person,
+     * time) that the tool leaves them alone there. Group memberships stay as they are; a membership
+     * with the tool's marker but without its record is never taken for the tool's own again
+     * (reconciler::owns()). The hold ends by itself with the person's last ADELE enrolment in the
+     * course - a later enrolment is a new start (D04) - or with the deletion of the user.
+     *
+     * @param int $courseid The course.
+     * @param int[] $userids The people.
+     * @return void
+     */
+    private static function hold_and_forget(int $courseid, array $userids): void {
+        global $DB;
+        $adapter = new \tool_adeleautogroup\local\adele_adapter();
+        foreach (array_unique($userids) as $userid) {
+            if (
+                $adapter->has_adele_enrolment($courseid, $userid)
+                && !$DB->record_exists('tool_adeleautogroup_hold', ['courseid' => $courseid, 'userid' => $userid])
+            ) {
+                $DB->insert_record('tool_adeleautogroup_hold', (object) ['courseid' => $courseid, 'userid' => $userid,
+                    'timecreated' => time()]);
+            }
+        }
+        cleanup::users_in_course($courseid, $userids);
     }
 }

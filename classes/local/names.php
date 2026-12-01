@@ -23,6 +23,12 @@ namespace tool_adeleautogroup\local;
  * Moodle stays (L04). The patterns are site settings with the placeholders {lpname}, {lpid},
  * {coursename} and {courseid}; no personal data ever goes into a name.
  *
+ * A group name is seen by everybody in the target course, whatever their rights in the host course.
+ * {coursename} is therefore the host's name only when the host course is visible and so is its
+ * category; otherwise it is a neutral label with the id (audit 01.12.2026, AG-05 P0: the name of a
+ * hidden host course must not appear in another course). The viewer's own rights do not matter -
+ * neither those of a teacher nor of the task that creates the group.
+ *
  * @package    tool_adeleautogroup
  * @copyright  2026 Ralf Erlebach
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -30,6 +36,56 @@ namespace tool_adeleautogroup\local;
 class names {
     /** @var int Moodle's limit for group and grouping names. */
     const MAXLENGTH = 254;
+
+    /** @var string[] Cache for this request: host course id => name usable in a group name. */
+    private static $hostnames = [];
+
+    /**
+     * Load the usable names of several host courses with one query.
+     *
+     * @param int[] $hostids Host courses.
+     * @return void
+     */
+    public static function preload_hosts(array $hostids): void {
+        global $DB;
+        $missing = array_values(array_diff(array_unique(array_map('intval', $hostids)), array_keys(self::$hostnames)));
+        foreach (array_chunk($missing, adele_adapter::CHUNK) as $chunk) {
+            [$insql, $params] = $DB->get_in_or_equal($chunk, SQL_PARAMS_NAMED, 'c');
+            $rows = $DB->get_records_sql(
+                "SELECT c.id, c.fullname, c.visible, cc.visible AS catvisible
+                   FROM {course} c
+              LEFT JOIN {course_categories} cc ON cc.id = c.category
+                  WHERE c.id {$insql}",
+                $params
+            );
+            foreach ($chunk as $id) {
+                $row = $rows[$id] ?? null;
+                self::$hostnames[$id] = $row && (int) $row->visible === 1 && (int) $row->catvisible === 1
+                    ? format_string($row->fullname, true, ['context' => \context_course::instance($id)])
+                    : get_string('hostname_hidden', 'tool_adeleautogroup', $id);
+            }
+        }
+    }
+
+    /**
+     * The name of a host course as it may appear in a group name of another course.
+     *
+     * @param int $hostid The host course.
+     * @return string
+     */
+    public static function host(int $hostid): string {
+        self::preload_hosts([$hostid]);
+        return self::$hostnames[$hostid];
+    }
+
+    /**
+     * Forget the cached host names (a course was renamed or hidden; tests).
+     *
+     * @return void
+     */
+    public static function reset_cache(): void {
+        self::$hostnames = [];
+    }
 
     /**
      * The initial name of an automatic group.
@@ -63,11 +119,7 @@ class names {
         if (trim($template) === '') {
             $template = get_string($pattern . '_default', 'tool_adeleautogroup');
         }
-        $coursename = '';
-        if ($hostid) {
-            $course = get_course($hostid);
-            $coursename = format_string($course->fullname, true, ['context' => \context_course::instance($hostid)]);
-        }
+        $coursename = $hostid ? self::host($hostid) : '';
         $name = strtr($template, [
             '{lpname}' => format_string($pathnames[$lpid] ?? ''),
             '{lpid}' => (string) $lpid,

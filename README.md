@@ -13,7 +13,7 @@ Requirements
 
 * Moodle 4.5 (MOODLE_405_STABLE). No claim for Moodle 5.x (decision D08).
 * PHP 8.2 or 8.3. MariaDB or PostgreSQL.
-* `local_adele`, `mod_adele` and `enrol_adele` at version 2026112800 or newer, `enrol_adele`
+* `local_adele`, `mod_adele` and `enrol_adele` at version 2026120100 or newer (local_adele #20: inverse read API), `enrol_adele`
   enabled. Without them, or with `enrol_adele` disabled, the tool changes nothing and says why.
 
 
@@ -71,7 +71,9 @@ Pages and capabilities
   status, roles, learning paths of the course, rules, target groups, manual exceptions, last runs.
 * Preview (`preview.php`) — the same reconciliation code with nothing written.
 * Site administration → Plugins → Admin tools → ADELE AutoGroup — name patterns, sweep budget, run
-  retention, and an overview of all configured courses (counts only).
+  retention, changes per run (`maxchanges`, default 1000), retention of ended records
+  (`ledgerretention`, days, default 365, 0 keeps them), and an overview of all configured courses
+  (counts only).
 
 | Capability | Context | Default | Use |
 |---|---|---|---|
@@ -79,7 +81,10 @@ Pages and capabilities
 | `tool/adeleautogroup:manage` | course | editing teacher, manager | rules, activation, repair, reset — always together with `moodle/course:managegroups` |
 | `tool/adeleautogroup:overview` | system | manager | site overview |
 
-Every change is a POST with sesskey.
+Every change is a POST with sesskey; a link (GET) never changes anything. Activating, deactivating,
+deleting a rule, resetting an exception and repairing need an explicit confirmation; activating
+needs it under the preview of the current configuration (a change since the preview refuses it)
+and at least one enabled, valid rule.
 
 
 How it runs
@@ -88,19 +93,30 @@ How it runs
 Events (enrolments, roles, learning paths, mod_adele activities, group changes) only queue an
 ad-hoc task per active course; the task reconciles the course under a course lock and only for the
 configuration revision it was queued under. A scheduled sweep (every 15 minutes, time-boxed)
-catches anything an event missed. CLI: `php admin/tool/adeleautogroup/cli/reconcile.php --courseid=ID
-[--preview]` or `--all`.
+catches anything an event missed. A run makes at most `maxchanges` group changes and continues in a
+follow-up task; a person whose change fails is rolled back completely and retried a minute later.
+CLI: `php admin/tool/adeleautogroup/cli/reconcile.php --courseid=ID [--preview]` or `--all`.
+
+Group names never contain the name of a host course that is hidden (itself or by its category);
+such a host appears as `#<id>`. Groups created by 2026112800 or earlier may still carry such a
+name: `php admin/tool/adeleautogroup/cli/audit_names.php` lists them (read only); rename them by
+hand.
 
 
 Privacy, backup, uninstall
 --------------------------
 
 * Privacy provider: the tool's own membership and source records (per course), and the author of
-  configuration changes. Group memberships belong to `core_group`.
+  configuration changes. Group memberships belong to `core_group`. After a deletion the tool keeps a
+  *hold* (course, person, time) while the person still has an ADELE enrolment in the course: it
+  neither adds the person again nor takes over or removes the membership. The hold ends with the
+  last ADELE enrolment in the course.
 * Backup/restore and course copy: the tool's configuration is not backed up; a restored or copied
   course is inactive and has no rules. Groups are restored by Moodle.
 * Uninstall removes the tool's tables only. Groups and memberships stay; memberships marked with
-  the tool's component can still be removed by hand.
+  the tool's component can still be removed by hand. After a reinstallation such markers are never
+  taken for the tool's own (a marker counts only if it was added after the tool's record), even
+  when an id is used again.
 
 
 Development
@@ -109,7 +125,13 @@ Development
 * PHPUnit: `vendor/bin/phpunit --testsuite tool_adeleautogroup_testsuite` (on both databases).
 * Behat: `--tags=@tool_adeleautogroup`.
 * Playwright: `tests/playwright/` — `eval "$(php seed.php)" && npx playwright test`.
+* Integration (the audit's evidence M01–M08, upgrade U01, lifecycle L01) on a disposable site:
+  `tests/integration/run.sh` (see `tests/integration/README.md`); in CI: `integration.yml`.
+* Story coverage T01–T25: `tests/stories.json`, checked by `tools/story_coverage.py`.
 * `make check` runs the local quality gates.
+* Release: `release.yml` accepts a commit only with pinned companions (`.github/adele-pins.env`) and
+  green CI, Playwright and integration runs of exactly that commit; it builds the archive from git
+  and compares it byte for byte (`tests/integration/audit/AG_release_compare.sh`).
 
 Specification and design: `docs/Lastenheft.md`, `docs/Pflichtenheft.md`, `docs/architektur.md`,
 `docs/testabdeckung.md`.

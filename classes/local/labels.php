@@ -40,15 +40,19 @@ class labels {
     }
 
     /**
-     * A host course: its name when the viewer may see the course, otherwise only its id.
+     * A host course: its name when the viewer may see the course, otherwise only its id. A course
+     * in a hidden category counts as hidden.
      *
      * @param int $courseid The course.
      * @return string
      */
     public static function host(int $courseid): string {
+        global $DB;
         $course = get_course($courseid);
         $context = \context_course::instance($courseid);
-        if ($course->visible || has_capability('moodle/course:viewhiddencourses', $context)) {
+        // A course in a hidden category is hidden as well (audit 01.12.2026, AG-05).
+        $visible = $course->visible && (int) $DB->get_field('course_categories', 'visible', ['id' => $course->category]);
+        if ($visible || has_capability('moodle/course:viewhiddencourses', $context)) {
             return get_string('label_host', 'tool_adeleautogroup', [
                 'name' => format_string($course->fullname, true, ['context' => $context]),
                 'id' => $courseid,

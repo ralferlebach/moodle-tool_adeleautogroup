@@ -187,6 +187,16 @@ class rules {
      * @return int The rule id.
      */
     public static function save(\stdClass $rule): int {
+        return course_config::change((int) $rule->courseid, fn() => self::save_locked($rule));
+    }
+
+    /**
+     * Save a rule under the course lock: the rule, its filters and a new grouping in one transaction.
+     *
+     * @param \stdClass $rule The rule.
+     * @return int The rule id.
+     */
+    private static function save_locked(\stdClass $rule): int {
         global $DB, $USER;
         $now = time();
         $record = (object) [
@@ -203,9 +213,11 @@ class rules {
             'usermodified' => (int) $USER->id,
             'timemodified' => $now,
         ];
+        $transaction = $DB->start_delegated_transaction();
         if ($record->groupingmode === 'new') {
-            // Created now, on the user's explicit request, and from then on an existing grouping:
-            // the tool never re-asserts it (L03).
+            // Created now, on the user's explicit request in the rule form ("New grouping" with its
+            // name), together with the rule or not at all; from then on an existing grouping that
+            // the tool never re-asserts (L03). Not an automatic creation (D10).
             $record->groupingid = groups_create_grouping((object) [
                 'courseid' => $record->courseid,
                 'name' => \core_text::substr(trim((string) ($rule->groupingname ?? ''))
@@ -215,7 +227,6 @@ class rules {
         } else if ($record->groupingmode === 'existing') {
             $record->groupingid = (int) $rule->groupingid;
         }
-        $transaction = $DB->start_delegated_transaction();
         if (!empty($rule->id)) {
             $record->id = (int) $rule->id;
             $DB->update_record(self::TABLE, $record);
@@ -255,9 +266,9 @@ class rules {
      */
     public static function set_enabled(\stdClass $rule, bool $enabled): void {
         global $DB, $USER;
-        $DB->update_record(self::TABLE, (object) [
+        course_config::change((int) $rule->courseid, fn() => $DB->update_record(self::TABLE, (object) [
             'id' => $rule->id, 'enabled' => $enabled ? 1 : 0, 'usermodified' => (int) $USER->id, 'timemodified' => time(),
-        ]);
+        ]));
         \tool_adeleautogroup\event\rule_updated::create([
             'context' => \context_course::instance((int) $rule->courseid),
             'objectid' => $rule->id,
@@ -274,10 +285,12 @@ class rules {
      */
     public static function delete(\stdClass $rule): void {
         global $DB;
-        $transaction = $DB->start_delegated_transaction();
-        $DB->delete_records(self::FILTERS, ['ruleid' => $rule->id]);
-        $DB->delete_records(self::TABLE, ['id' => $rule->id]);
-        $transaction->allow_commit();
+        course_config::change((int) $rule->courseid, function () use ($DB, $rule) {
+            $transaction = $DB->start_delegated_transaction();
+            $DB->delete_records(self::FILTERS, ['ruleid' => $rule->id]);
+            $DB->delete_records(self::TABLE, ['id' => $rule->id]);
+            $transaction->allow_commit();
+        });
         \tool_adeleautogroup\event\rule_deleted::create([
             'context' => \context_course::instance((int) $rule->courseid),
             'objectid' => $rule->id,

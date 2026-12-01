@@ -32,6 +32,34 @@
  * @return bool
  */
 function xmldb_tool_adeleautogroup_upgrade($oldversion) {
+    global $DB;
+    $dbman = $DB->get_manager();
+
+    if ($oldversion < 2026120100) {
+        // Audit 01.12.2026: runs count the people whose change was rolled back (AG-03), and a
+        // privacy deletion leaves a hold instead of letting the next run start over (AG-05).
+        $table = new xmldb_table('tool_adeleautogroup_run');
+        $field = new xmldb_field('errors', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'blocked');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        $table = new xmldb_table('tool_adeleautogroup_hold');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('courseid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('courseid', XMLDB_KEY_FOREIGN, ['courseid'], 'course', ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+        $table->add_index('courseid-userid', XMLDB_INDEX_UNIQUE, ['courseid', 'userid']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        upgrade_plugin_savepoint(true, 2026120100, 'tool', 'adeleautogroup');
+    }
+
     // Add steps as "if ($oldversion < <version>) { ... upgrade_plugin_savepoint(...); }".
     //
     // Never declare DEFAULT="" on a CHAR NOT NULL column: XMLDB emits a debugging message for it,

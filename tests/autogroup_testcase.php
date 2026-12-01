@@ -309,4 +309,58 @@ abstract class autogroup_testcase extends \advanced_testcase {
         global $DB;
         return (int) $DB->get_field('tool_adeleautogroup_target', 'groupid', ['courseid' => $courseid, 'mapkey' => $mapkey]);
     }
+
+    /**
+     * The carrying sources the tool stored for a person in a group.
+     *
+     * @param int $groupid The group.
+     * @param int $userid The person.
+     * @return \stdClass[]
+     */
+    protected function stored_sources(int $groupid, int $userid): array {
+        global $DB;
+        $m = $this->member($groupid, $userid);
+        return $m ? array_values($DB->get_records('tool_adeleautogroup_source', ['memberid' => $m->id], 'id')) : [];
+    }
+
+    /**
+     * The own (manual) enrolment of a user in a course.
+     *
+     * @param int $courseid The course.
+     * @param int $userid The user.
+     * @return \stdClass
+     */
+    protected function manual_ue(int $courseid, int $userid): \stdClass {
+        global $DB;
+        return $DB->get_record_sql(
+            "SELECT ue.* FROM {user_enrolments} ue JOIN {enrol} e ON e.id = ue.enrolid
+              WHERE e.courseid = ? AND e.enrol = 'manual' AND ue.userid = ?",
+            [$courseid, $userid],
+            MUST_EXIST
+        );
+    }
+
+    /**
+     * Run a course until no portion is left.
+     *
+     * @param int $courseid The course.
+     * @return \stdClass[] The results of the runs.
+     */
+    protected function run_until_done(int $courseid): array {
+        $results = [];
+        do {
+            $results[] = $result = $this->run_course($courseid);
+        } while ($result->more && count($results) < 50);
+        return $results;
+    }
+
+    /**
+     * No test seam of the reconciler survives a test.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        \tool_adeleautogroup\local\reconciler::set_test_hook(null);
+        parent::tearDown();
+    }
 }
