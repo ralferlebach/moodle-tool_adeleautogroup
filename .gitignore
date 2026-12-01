@@ -18,9 +18,10 @@ npm-debug.log*
 vendor/
 composer.lock
 
-# moodle-plugin-ci working directories
-ci/
-moodle/
+# moodle-plugin-ci working directories - at the repository root only: an unanchored "ci/"
+# also hid tests/integration/ci/*.sh, which integration.yml runs (01.12.2026).
+/ci/
+/moodle/
 
 # PHPUnit / coverage
 .phpunit.result.cache

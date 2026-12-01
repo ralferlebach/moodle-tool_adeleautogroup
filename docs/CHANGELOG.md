@@ -1,5 +1,18 @@
 # Changelog – tool_adeleautogroup
 
+## 0.1.0-dev (2026120102) – 01.12.2026, CI: Integrationsskripte im Repository, Pins gesetzt
+
+Keine Codeänderung am Plugin (nur Version).
+
+- `.gitignore`: `ci/` und `moodle/` nur noch an der Repository-Wurzel (`/ci/`, `/moodle/`). Das
+  ungebundene `ci/` verbarg `tests/integration/ci/moodle.sh` und `site.sh`; sie fehlen deshalb in
+  `main` 7404c8a, und jeder Job von `integration.yml` bricht beim Aufbau der Seite ab.
+- `.github/adele-pins.env`: die drei Begleit-Commits 2026120101 (`development`) mit
+  `.github/scripts/set-pins.sh` eingetragen – local 3efaff8, mod 4426107, enrol 13831d4; jeweils
+  byte-gleich mit der Lieferung 2026120101.
+- Die angehängten roten Läufe (Behat „Continue“ in allen vier Jobs) liefen auf 204b1d4
+  (2026120100); die Behat-Änderung steht seit 7404c8a in `main`.
+
 ## 0.1.0-dev (2026120101) – 01.12.2026, Nacharbeit zum Re-Audit 2026120100
 
 Benötigt `local_adele`, `mod_adele`, `enrol_adele` ≥ 2026120101 (local_adele #20 mit Knotenindex).

@@ -25,7 +25,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'tool_adeleautogroup';
-$plugin->version   = 2026120101;
+$plugin->version   = 2026120102;
 $plugin->requires  = 2024100700; // Moodle 4.5.
 // Moodle 4.5 only (D08): 5.x follows once all three ADELE plugins are released for it, each
 // concrete version with its own CI matrix - no supported flag for an untested version.
