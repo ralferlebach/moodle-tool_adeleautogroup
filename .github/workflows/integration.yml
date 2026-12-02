@@ -1,18 +1,24 @@
 ##############################################################################
-# Integration (ADELE AutoGroup) - the audit's manual evidence as CI (audit 01.12.2026).
+# Integration (ADELE AutoGroup) - the audit's manual evidence as CI (audit 01.12.2026; re-audit
+# 2026120101).
 #
-#   scenarios  M01-M08 and L01 on a real Moodle site, MariaDB and PostgreSQL: fixtures built the
-#              way ADELE builds them, regular runs through Moodle's own task CLI in separate
-#              processes, snapshots with the auditor's read-only tool (read-only DB account),
-#              assertions on the snapshots, M07 with two processes and a barrier.
-#   upgrade    U01: a site on the previous build (e3a3ff0 with its companions), a fixture with
-#              exceptions and foreign memberships, the upgrade to this commit, a no-op first run.
+#   scenarios  M01-M08, L01, P01, G01, X01 (query plan), C01-C03 (housekeeping and privacy against a
+#              run, N03), X02 (node index under concurrent writes, N04), X03 (the preview writes
+#              nothing, N04) on a real Moodle site, MariaDB and PostgreSQL: fixtures built the way
+#              ADELE builds them, regular runs through Moodle's own task CLI in separate processes,
+#              two-process cases with barriers, snapshots with the auditor's read-only tool
+#              (read-only DB account), assertions on the snapshots.
+#   upgrade    U01-U03 from both earlier builds (2026112800 = e3a3ff0, 2026120100 = 204b1d4, each
+#              with its companions): fixtures on the previous build, the upgrade to this commit,
+#              protections of old records (U01), legacy sources (U02, E1), origin of old marked rows
+#              (U03, N02).
 #   t20        T20: the PHPUnit suites of local_adele, mod_adele and enrol_adele with the tool
 #              installed and inactive, on exactly the pinned companion commits; T18 at full size.
 #
-# Every job logs the tested environment (PHP, database server, Moodle commit, the four plugin
-# commits) and keeps all evidence as an artefact. The release gate (release.yml) accepts a release
-# only with a green run of this workflow for exactly its commit.
+# Every job logs the tested environment and keeps all evidence as an artefact, plus the record of
+# the commits it tested (adele-shas-<job>-<sha>, .github/scripts/ci-record.sh). The release gate
+# (release.yml) accepts a release only with a green run of this workflow for exactly its commit and
+# the same companion commits in every record.
 ##############################################################################
 
 name: Integration (ADELE AutoGroup)
@@ -31,17 +37,10 @@ concurrency:
   group: integration-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # The previous build and the companion commits it was tested with (upgrade job).
-  PREVIOUS_TOOL_SHA: e3a3ff0fed5ecf372d081d3e717abf4924ecbae6
-  PREVIOUS_LOCAL_ADELE_SHA: dc794333b2c0ce6dc468a58029be96cfb3e64f57
-  PREVIOUS_MOD_ADELE_SHA: f3fa25842467ff8e15e66996d8ab22f8a36b0a94
-  PREVIOUS_ENROL_ADELE_SHA: efd8b8f4e93586fc29464b81788bc3e20b3344d7
-
 jobs:
 
   scenarios:
-    name: "M01-M08, L01, P01, G01, X01 / ${{ matrix.database }}"
+    name: "Scenarios / ${{ matrix.database }}"
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -91,11 +90,11 @@ jobs:
         run: bash plugin/tests/integration/ci/site.sh "${{ matrix.database }}" moodle
       - name: Log the tested environment
         run: bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment.txt plugin
-      - name: Scenarios M01-M08, L01, P01, G01, X01
+      - name: Scenarios M01-M08, L01, P01, G01, X01, C01-C03, X02, X03
         run: |
           . "$RUNNER_TEMP/snapshot.env"
           ADELEAUTOGROUP_INTEGRATION=writes-test-data bash plugin/tests/integration/run.sh "$PWD/moodle" "$PWD/evidence" \
-            M01 M02 M03 M04 M05 M06 M07 M08 L01 P01 G01 X01
+            M01 M02 M03 M04 M05 M06 M07 M08 L01 P01 G01 X01 C01 C02 C03 X02 X03
       - name: Summary
         if: always()
         run: |
@@ -109,14 +108,42 @@ jobs:
             evidence
             ${{ runner.temp }}/adele-pins/adele-shas.txt
           retention-days: 30
+      - name: Record of the tested commits (release gate)
+        if: always()
+        run: bash plugin/.github/scripts/ci-record.sh "scenarios-${{ matrix.database }}" plugin
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adele-shas-scenarios-${{ matrix.database }}-${{ github.sha }}
+          path: ci-record
+          retention-days: 30
 
   upgrade:
-    name: "U01, U02 upgrade from the previous build / ${{ matrix.database }}"
+    # Re-audit 2026120101, N02: the upgrade from both earlier builds - 2026112800 (e3a3ff0) and
+    # 2026120100 (204b1d4) - each with the companion commits it was tested with.
+    name: "Upgrade from ${{ matrix.from }} / ${{ matrix.database }}"
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
         database: [pgsql, mariadb]
+        from: ['2026112800', '2026120100']
+        include:
+          - from: '2026112800'
+            tool: e3a3ff0fed5ecf372d081d3e717abf4924ecbae6
+            local: dc794333b2c0ce6dc468a58029be96cfb3e64f57
+            mod: f3fa25842467ff8e15e66996d8ab22f8a36b0a94
+            enrol: efd8b8f4e93586fc29464b81788bc3e20b3344d7
+          - from: '2026120100'
+            tool: 204b1d484b85ffccefeddcb3034ed60ca1c9e888
+            local: 6fc7c28e3b0732fb6b348c84a73d8447fa6ef560
+            mod: 2aa7dab1e809f31163df0ee761dfc29976eb453f
+            enrol: 4876cbdcd8676af5557c4b8b09264bdf46e7a3c7
+    env:
+      PREVIOUS_TOOL_SHA: ${{ matrix.tool }}
+      PREVIOUS_LOCAL_ADELE_SHA: ${{ matrix.local }}
+      PREVIOUS_MOD_ADELE_SHA: ${{ matrix.mod }}
+      PREVIOUS_ENROL_ADELE_SHA: ${{ matrix.enrol }}
     services:
       postgres:
         image: postgres:16.6
@@ -160,18 +187,20 @@ jobs:
           git -C plugin show "$PREVIOUS_TOOL_SHA:version.php" > "$RUNNER_TEMP/previous-version.php"
           # The scenario driver of THIS commit, next to the previous build (test files only).
           cp -a plugin/tests/integration plugin/tests/fixtures moodle/admin/tool/adeleautogroup/tests/
+          # The previous build is pinned by commit only: the tree pins name the content of THIS delivery.
           LOCAL_ADELE_SHA=$PREVIOUS_LOCAL_ADELE_SHA MOD_ADELE_SHA=$PREVIOUS_MOD_ADELE_SHA ENROL_ADELE_SHA=$PREVIOUS_ENROL_ADELE_SHA \
+            LOCAL_ADELE_TREE= MOD_ADELE_TREE= ENROL_ADELE_TREE= \
             PIN_DIR="$RUNNER_TEMP/previous-pins" VERSION_PHP="$RUNNER_TEMP/previous-version.php" \
             bash plugin/.github/scripts/adele-companions.sh copy moodle
           PIN_DIR="$RUNNER_TEMP/previous-pins" VERSION_PHP="$RUNNER_TEMP/previous-version.php" \
             bash plugin/.github/scripts/adele-companions.sh verify moodle
       - name: Install the site on the previous build
         run: bash plugin/tests/integration/ci/site.sh "${{ matrix.database }}" moodle
-      - name: U01, first phase (previous build)
+      - name: U01-U03, first phase (previous build)
         run: |
           . "$RUNNER_TEMP/snapshot.env"
           bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment-vorher.txt plugin
-          ADELEAUTOGROUP_INTEGRATION=writes-test-data bash plugin/tests/integration/run.sh "$PWD/moodle" "$PWD/evidence" U01A U02A
+          ADELEAUTOGROUP_INTEGRATION=writes-test-data bash plugin/tests/integration/run.sh "$PWD/moodle" "$PWD/evidence" U01A U02A U03A
       - name: Replace by this commit and its pinned companions, upgrade
         env:
           OWNER: ${{ github.repository_owner }}
@@ -182,21 +211,30 @@ jobs:
           VERSION_PHP=plugin/version.php bash plugin/.github/scripts/adele-companions.sh copy moodle
           VERSION_PHP=plugin/version.php bash plugin/.github/scripts/adele-companions.sh verify moodle
           php moodle/admin/cli/upgrade.php --non-interactive 2>&1 | tee evidence/00-upgrade.log
-      - name: U01, second phase (this commit)
+      - name: U01-U03, second phase (this commit)
         run: |
           . "$RUNNER_TEMP/snapshot.env"
           bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment-nachher.txt plugin
-          ADELEAUTOGROUP_INTEGRATION=writes-test-data bash plugin/tests/integration/run.sh "$PWD/moodle" "$PWD/evidence" U01B U02B M08
+          ADELEAUTOGROUP_INTEGRATION=writes-test-data bash plugin/tests/integration/run.sh "$PWD/moodle" "$PWD/evidence" U01B U02B U03B M08
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: upgrade-evidence-${{ matrix.database }}-${{ github.sha }}
+          name: upgrade-evidence-${{ matrix.from }}-${{ matrix.database }}-${{ github.sha }}
           path: evidence
+          retention-days: 30
+      - name: Record of the tested commits (release gate; the previous build separately)
+        if: always()
+        run: bash plugin/.github/scripts/ci-record.sh "upgrade-${{ matrix.from }}-${{ matrix.database }}" plugin "$RUNNER_TEMP/previous-pins"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adele-shas-upgrade-${{ matrix.from }}-${{ matrix.database }}-${{ github.sha }}
+          path: ci-record
           retention-days: 30
 
   t20:
-    name: "T20 ADELE suites with the tool, T18 full / ${{ matrix.database }}"
+    name: "T20, T18 full / ${{ matrix.database }}"
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -274,4 +312,13 @@ jobs:
           path: |
             evidence
             ${{ runner.temp }}/adele-pins/adele-shas.txt
+          retention-days: 30
+      - name: Record of the tested commits (release gate)
+        if: always()
+        run: bash plugin/.github/scripts/ci-record.sh "t20-${{ matrix.database }}" plugin
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adele-shas-t20-${{ matrix.database }}-${{ github.sha }}
+          path: ci-record
           retention-days: 30

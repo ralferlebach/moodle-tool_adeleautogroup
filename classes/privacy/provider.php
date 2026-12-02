@@ -193,8 +193,9 @@ class provider implements
             return;
         }
         $courseid = (int) $context->instanceid;
-        $userids = $DB->get_fieldset_select('tool_adeleautogroup_member', 'DISTINCT userid', 'courseid = ?', [$courseid]);
-        self::hold_and_forget($courseid, array_map('intval', $userids));
+        // Everyone with a record in the course, read under the course lock (re-audit 2026120101,
+        // N03): a person a run is adding right now is included once the run is done.
+        self::hold_and_forget($courseid, null);
         $DB->set_field('tool_adeleautogroup_course', 'usermodified', 0, ['courseid' => $courseid]);
         $DB->set_field('tool_adeleautogroup_rule', 'usermodified', 0, ['courseid' => $courseid]);
     }
@@ -266,21 +267,36 @@ class provider implements
      * the deletion of the user (E2, decided 01.12.2026).
      *
      * @param int $courseid The course.
-     * @param int[] $userids The people.
+     * @param int[]|null $userids The people; null: everyone with a record in the course, read under the lock.
      * @return void
      */
-    private static function hold_and_forget(int $courseid, array $userids): void {
+    private static function hold_and_forget(int $courseid, ?array $userids): void {
         global $DB;
-        $userids = array_values(array_unique(array_map('intval', $userids)));
-        if (!$userids) {
-            return;
+        if ($userids !== null) {
+            $userids = array_values(array_unique(array_map('intval', $userids)));
+            if (!$userids) {
+                return;
+            }
         }
         // Under the course lock, like every run of the course: a run cannot be between its snapshot
         // and its change for these people while their records go (re-audit 01.12.2026, AG-05). The
         // run also reads the hold again in each person's transaction.
         $lock = \tool_adeleautogroup\local\lock::course($courseid);
+        $transaction = null;
         try {
             $transaction = $DB->start_delegated_transaction();
+            if ($userids === null) {
+                $userids = array_map('intval', $DB->get_fieldset_select(
+                    'tool_adeleautogroup_member',
+                    'DISTINCT userid',
+                    'courseid = ?',
+                    [$courseid]
+                ));
+                if (!$userids) {
+                    $transaction->allow_commit();
+                    return;
+                }
+            }
             $ueids = (new \tool_adeleautogroup\local\adele_adapter())->adele_ueids($courseid, $userids);
             foreach ($userids as $userid) {
                 $mine = $ueids[$userid] ?? [];
@@ -300,6 +316,11 @@ class provider implements
             }
             cleanup::users_in_course($courseid, $userids);
             $transaction->allow_commit();
+        } catch (\Throwable $e) {
+            if ($transaction) {
+                $transaction->rollback($e);
+            }
+            throw $e;
         } finally {
             $lock->release();
         }

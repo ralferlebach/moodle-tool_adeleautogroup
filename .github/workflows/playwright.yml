@@ -278,3 +278,12 @@ jobs:
             ${{ runner.temp }}/environment.txt
           retention-days: 14
           if-no-files-found: warn
+      - name: Record of the tested commits (release gate)
+        if: always()
+        run: bash plugin/.github/scripts/ci-record.sh "browser-${{ matrix.database }}" plugin
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adele-shas-browser-${{ matrix.database }}-${{ github.sha }}
+          path: ci-record
+          retention-days: 30

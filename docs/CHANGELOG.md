@@ -1,5 +1,37 @@
 # Changelog – tool_adeleautogroup
 
+## 0.1.0-dev (2026120200) – 02.12.2026, Nacharbeit zum Re-Audit 2026120101
+
+Benötigt `local_adele`, `mod_adele`, `enrol_adele` ≥ 2026120200 (local_adele #20: Pfad und Index als
+eine Änderung). Upgrade-Schritt 2026120200: `local\migration::to_2026120200()`. Entwurf:
+`docs/architektur.md` Abschnitt 10.
+
+**N01 CI und Release-Gate**: Tree-Pins (`*_ADELE_TREE`) neben Commit-Pins; ist beides gesetzt, muss der
+Commit den Tree haben; `set-pins.sh` schreibt Commit und Tree. Jeder Pflichtjob lädt seinen
+SHA-Satz hoch (`ci-record.sh`, Artefakt `adele-shas-<key>-<sha>`, beim Upgrade mit Vorgängerstand).
+`release-gate.sh` prüft Baum (`tools/tree_check.py`), Pins, Versionen, Stories, alle Pflichtjobs
+beider Datenbanken (PHP-Matrix, Coverage, Browser, Szenarien, Upgrade von 2026112800 und 2026120100,
+T20/T18) samt Pflichtschritten, jeden Satz gegen den gepinnten Stand, den Vorgängerstand gegen
+`integration.yml` und je Datenbank ≥ 19 bestandene Browser-Tests ohne Fehler, Skip und flaky.
+`integration.yml`: Jobs „Scenarios“, „Upgrade from … “ (Matrix), „T20, T18 full“; Szenarien aus dem
+installierten Plugin. Verify ignoriert nur die von Moodle generierten `phpunit.xml`.
+
+**N02 Eigentum beim Upgrade**: Übernahme nur mit Herkunftsbeweis (streng jünger als der Datensatz
+oder als der Installationsbeginn); Zeilen derselben Sekunde werden *unklar* (`gmid = -1`), ihr
+*managed*-Datensatz sofort *foreign*, die Kursseite nennt sie. `to_2026120200()` prüft die
+Identitäten des ersten 2026120101-Schritts erneut. Szenarien U03A/U03B.
+
+**N03 Aufräumen unter dem Kurs-Lock**: Retention, Holds und die Privacy-Löschung aller Nutzer lesen
+unter dem Kurs-Lock und löschen in einer Transaktion (Rollback bei Fehler); belegte Kurse bleiben
+für den nächsten Sweep. Kurs- und Nutzerlöschung je Kurs unter dem Lock; der Sweep entfernt
+Datensätze gelöschter Kurse und Personen (`cleanup::orphans()`). Szenarien C01–C03, `cleanup_test`.
+
+**N04 (local_adele #20)**: Schreiben, Refresh und Rebuild unter dem Pfad-Lock, Rebuild auf dem jetzt
+gespeicherten JSON, Lese-API ohne Schreiben. Szenarien X02, X03.
+
+**N05 Reparatur**: Verknüpfen mit der Gruppe einer noch nicht angelegten Regel nur bei verträglicher
+Policy (`targets::link_refusal()`, sonst `error_policyconflict`).
+
 ## 0.1.0-dev (2026120102) – 01.12.2026, CI: Integrationsskripte im Repository, Pins gesetzt
 
 Keine Codeänderung am Plugin (nur Version).

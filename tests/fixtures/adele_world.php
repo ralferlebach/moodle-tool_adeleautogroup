@@ -34,6 +34,29 @@ class tool_adeleautogroup_adele_world {
      */
     public static function path(array $nodecourseids, string $name = 'Pfad'): int {
         global $DB;
+        $lpid = (int) $DB->insert_record('local_adele_learning_paths', (object) [
+            'name' => $name,
+            'description' => '',
+            'timecreated' => time(),
+            'timemodified' => time(),
+            'createdby' => get_admin()->id,
+            'json' => self::json($nodecourseids),
+        ]);
+        // Written past local_adele's API: keep its inverse node index, as its contract asks (from
+        // local_adele 2026120101; an older local_adele - the upgrade scenarios - has none).
+        if (class_exists('\\local_adele\\node_index')) {
+            \local_adele\node_index::refresh($lpid);
+        }
+        return $lpid;
+    }
+
+    /**
+     * The JSON of a path with one node per course, the first one as starting node.
+     *
+     * @param int[] $nodecourseids Node courses.
+     * @return string
+     */
+    public static function json(array $nodecourseids): string {
         $nodes = [];
         foreach (array_values($nodecourseids) as $i => $courseid) {
             $nodes[] = [
@@ -43,20 +66,7 @@ class tool_adeleautogroup_adele_world {
                 'data' => ['course_node_id' => [(int) $courseid]],
             ];
         }
-        $lpid = (int) $DB->insert_record('local_adele_learning_paths', (object) [
-            'name' => $name,
-            'description' => '',
-            'timecreated' => time(),
-            'timemodified' => time(),
-            'createdby' => get_admin()->id,
-            'json' => json_encode(['tree' => ['nodes' => $nodes, 'edges' => []]]),
-        ]);
-        // Written past local_adele's API: keep its inverse node index, as its contract asks (from
-        // local_adele 2026120101; an older local_adele - the upgrade scenarios - has none).
-        if (class_exists('\\local_adele\\node_index')) {
-            \local_adele\node_index::refresh($lpid);
-        }
-        return $lpid;
+        return json_encode(['tree' => ['nodes' => $nodes, 'edges' => []]]);
     }
 
     /**

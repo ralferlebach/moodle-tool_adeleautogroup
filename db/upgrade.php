@@ -87,5 +87,12 @@ function xmldb_tool_adeleautogroup_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026120101, 'tool', 'adeleautogroup');
     }
 
+    if ($oldversion < 2026120200) {
+        // Re-audit 2026120101, N02: marked rows of unprovable origin are not taken over (UNCLEAR);
+        // identities the first version of the 2026120101 step adopted are checked again.
+        \tool_adeleautogroup\local\migration::to_2026120200();
+        upgrade_plugin_savepoint(true, 2026120200, 'tool', 'adeleautogroup');
+    }
+
     return true;
 }

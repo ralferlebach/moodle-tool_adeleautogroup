@@ -381,6 +381,65 @@ final class race_test extends autogroup_testcase {
     }
 
     /**
+     * The row is replaced between the snapshot and the removal without any event (another plugin
+     * writing groups_members directly): the record is unchanged, so the plan still holds - but the
+     * row the run locks is not the tool's own any more and stays (the fresh check before removing).
+     *
+     * @return void
+     */
+    public function test_row_swapped_without_event_is_not_removed(): void {
+        global $DB;
+        $userid = $this->managed_learner();
+        $this->unenrol($this->adele_ue($this->lp, (int) $this->z->id, $userid));
+        $groupid = (int) $this->group->id;
+        $swapped = null;
+        reconciler::set_test_hook(function (string $point, array $context) use ($DB, $groupid, $userid, &$swapped) {
+            if ($point === 'person' && $context['userid'] === $userid && $context['plan']->remove) {
+                $DB->delete_records('groups_members', ['groupid' => $groupid, 'userid' => $userid]);
+                $swapped = $DB->insert_record('groups_members', (object) ['groupid' => $groupid, 'userid' => $userid,
+                    'timeadded' => time(), 'component' => '', 'itemid' => 0]);
+            }
+        });
+        try {
+            $result = $this->run_course((int) $this->z->id);
+        } finally {
+            reconciler::set_test_hook(null);
+        }
+        $this->assertNotNull($swapped, 'The run planned the removal.');
+        $this->assertEquals(0, $result->counts['removed']);
+        $this->assertEquals((int) $swapped, (int) $this->gm($userid)->id, 'The row that is not the own one stays.');
+    }
+
+    /**
+     * A held person is not even planned for: the run skips them before the plan (the check in the
+     * person's transaction is the second line, for a hold that comes after the snapshot).
+     *
+     * @return void
+     */
+    public function test_held_person_is_not_planned(): void {
+        $userid = $this->managed_learner();
+        \tool_adeleautogroup\privacy\provider::delete_data_for_users(new \core_privacy\local\request\approved_userlist(
+            \context_course::instance($this->z->id),
+            'tool_adeleautogroup',
+            [$userid]
+        ));
+        $planned = [];
+        reconciler::set_test_hook(function (string $point, array $context) use (&$planned) {
+            if ($point === 'person') {
+                $planned[] = (int) $context['userid'];
+            }
+        });
+        try {
+            $this->run_course((int) $this->z->id);
+        } finally {
+            reconciler::set_test_hook(null);
+        }
+        $this->assertNotContains($userid, $planned);
+        $this->assertNotNull($this->gm($userid), 'The membership stays as it was.');
+        $this->assertNull($this->member((int) $this->group->id, $userid), 'No record written back.');
+    }
+
+    /**
      * Uninstalled and installed again: the markers stay in groups_members, the tool's records are
      * gone. The tool takes none of these memberships for its own.
      *

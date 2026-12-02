@@ -99,5 +99,9 @@ class sweep extends \core\task\scheduled_task {
         if ($holds) {
             mtrace("tool_adeleautogroup: {$holds} privacy holds ended");
         }
+        $orphans = \tool_adeleautogroup\local\cleanup::orphans();
+        if ($orphans) {
+            mtrace("tool_adeleautogroup: records of {$orphans} deleted courses or people removed");
+        }
     }
 }

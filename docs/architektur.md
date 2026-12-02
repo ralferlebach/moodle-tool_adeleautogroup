@@ -186,3 +186,92 @@ bzw. 23/50/320 – linear in den Zielen, die Strukturerkennung konstant 7 bzw. 5
 | E2 | Privacy-Hold freigegeben: zweckgebunden, begrenzt, endet mit dem Phasenende bzw. der Userlöschung | `hold.ueids`, `holdmaxdays`, `cleanup::expired_holds()`, Löschung unter Kurs-Lock; Tests `provider_test::test_hold_identity_and_end`, `race_test::test_privacy_deletion_during_run`, P01 |
 | E3 | Lernpfadnamen bleiben in Gruppennamen (wie bisher) | unverändert; dokumentiert in Abschnitt 8 und im README |
 | E4 | Eine im Regelformular ausdrücklich benannte neue Gruppierung ist eine manuelle Aktion, keine Aktivierung | unverändert (Gruppierung entsteht mit der Regel, Gruppen erst nach dem Opt-in, D10); Behat „With a learning path and a valid rule…“ |
+
+## 10. Nacharbeit zum Re-Audit 2026120101 (2026120200)
+
+### 10.1 Eigentum beim Upgrade nur mit Herkunftsbeweis (N02)
+
+Bis 2026120100 galt eine Gruppenmitgliedschaft mit Marker des Tools (`component`, `itemid` =
+Datensatz-ID) als eigene. Seit 2026120101 zählt nur die gespeicherte Identität der Zeile
+(`member.gmid` = `groups_members.id`, `reconciler::owns()`). Beim Upgrade wird eine alte, markierte
+Zeile nur übernommen, wenn ihre Herkunft bewiesen ist (`migration::proof()`):
+
+- Marker des Tools, `itemid` = Datensatz-ID, gleiche Gruppe und Person, **und**
+- die Zeile wurde **nach** dem Datensatz angelegt (`timeadded > timecreated`, streng) **oder nach dem
+  Beginn dieser Installation** des Tools (`timeadded >` Zeitpunkt „Starting plugin installation“ im
+  Upgrade-Log, streng). Jede Zeile einer früheren Installation ist älter als beides; IDs werden
+  innerhalb einer Installation nicht wiederverwendet (PostgreSQL-Sequenzen, persistentes
+  InnoDB-Auto-Increment).
+
+Eine Zeile derselben Sekunde wie Datensatz und Installation ist nicht beweisbar: `gmid = -1`
+(`migration::UNCLEAR`), ein *managed*-Datensatz wird sofort *foreign* (nicht erst mit dem nächsten
+Lauf), die Kursseite nennt die Anzahl (`data-testid="adeleautogroup-unclear"`). Die Automation
+entfernt sie nie; wer sie für eigene hält, entfernt sie von Hand. Manuell entfernte und wieder
+hinzugefügte Mitgliedschaften haben keinen Marker und bleiben ohnehin fremd.
+
+Der erste Stand des Schritts 2026120101 übernahm Zeilen derselben Sekunde. `to_2026120200()` prüft
+deshalb jede Identität, deren Zeile nicht jünger als dieser Schritt ist, mit demselben Beweis erneut;
+was ihn nicht besteht, wird *unklar*. Zeilen, die das Tool danach selbst angelegt hat, tragen die beim
+Anlegen gespeicherte Identität und bleiben unberührt. Belege: `legacy_test` (Policy an/aus),
+Upgrade-Szenarien U03A/U03B von 2026112800 und 2026120100 auf beiden Datenbanken.
+
+### 10.2 Aufräumen und Massen-Privacy unter dem Kurs-Lock (N03)
+
+Dieselbe Ordnung wie ein Lauf: Kurs-Lock → Transaktion → unter dem Lock erneut lesen → ändern.
+
+| Pfad | Verhalten |
+|---|---|
+| Ledger-Retention (`cleanup::expired_ledger`) | je Kurs: `lock::try_course` (kurzes Timeout, belegter Kurs bleibt für den nächsten Sweep); IDs werden unter dem Lock neu gelesen (Status *ended*, Zeitgrenze), Quellen und Datensätze in einer Transaktion gelöscht |
+| Holds (`cleanup::expired_holds`) | je Kurs unter dem Lock gelesen und entschieden (UE-Identität, `holdmaxdays`); ein Lauf, der den Lock hält, ruft die Prüfung direkt auf |
+| Privacy „alle Nutzer im Kontext“ (`provider::hold_and_forget`) | die Personen werden erst unter dem Lock ermittelt; Hold, Löschung und Export in einer Transaktion |
+| Kurs- und Nutzerlöschung (`cleanup::course`, `cleanup::user`) | je Kurs unter dem Lock, wenn er rechtzeitig zu haben ist, sonst ohne (der Kurs bzw. die Person ist ohnehin weg); was ein Lauf danach noch schreibt, entfernt der Sweep (`cleanup::orphans`, unter dem Lock) |
+
+Jede dieser Transaktionen rollt bei einem Fehler zurück (`cleanup::in_transaction`), auch innerhalb
+einer äußeren Transaktion. Zwei-Prozess-Regressionen mit Barrieren an `reconciler::hook()`
+('cleanup', 'cleanup-delete'): C01 (Hold verlängert, während der Sweep wartet), C02 (Phase neu
+gestartet, während die Retention wartet), C03 (Neuanlage während der Massenlöschung); (d) als
+PHPUnit (`cleanup_test`: Rollback, Nutzerlöschung in allen Kursen, Suspendierung, Waisen;
+`provider_test`, `security_test::test_ledger_retention`, `lifecycle_test`).
+
+### 10.3 Knotenindex von local_adele (N04, local_adele #20)
+
+- Jede Schreiboperation auf einen Lernpfad läuft über `node_index::write()` / `insert()`: Pfad-Lock
+  (`local_adele_lp_nodes`, Schlüssel `path<id>`), Transaktion, Schreiben, Indexzeilen aus dem
+  **jetzt gespeicherten** JSON, Commit, Freigabe. Pfad und Index sind eine Änderung; ein Fehler
+  lässt beide unverändert.
+- `refresh()` und `rebuild()` nehmen denselben Lock und lesen das JSON unter ihm (nie eine vorher
+  gelesene Kopie); `rebuild()` erfasst auch Indexzeilen gelöschter Pfade.
+- Die Lese-API `enrol_state::get_learningpaths_with_node_course()` schreibt nie: veraltete Treffer
+  werden gegen das JSON geprüft und weggelassen, fehlende Zeilen (JSON an local_adele vorbei
+  geschrieben) repariert `refresh()` bzw. die tägliche Aufgabe. Die Vorschau des Tools ändert keine
+  Tabelle (X03).
+- Belege: `issue20_inverse_node_course_api_test` (8 Tests), X02 (a)–(e) mit zwei Prozessen, X03.
+
+### 10.4 Reparatur auf die Gruppe einer noch nicht angelegten Regel (N05)
+
+`targets::link_refusal()` prüft vor dem Verknüpfen: eine Gruppe eines anderen Kurses oder eines
+anderen funktionierenden Ziels wird abgelehnt (`error_group`); sonst werden die Regeln mit dem
+umgehängten Ziel aufgelöst – gleiche Policy ergibt die Vereinigung, eine unverträgliche Policy
+(`spec->conflict` auf `g:<id>`) die Ablehnung `error_policyconflict`. Formular und Aktion nutzen
+dieselbe Prüfung. Beleg: `config_test::test_repair_onto_group_of_rule_without_target`.
+
+### 10.5 Gepinnter Stand und Release-Gate (N01)
+
+- `.github/adele-pins.env` nennt je Begleiter den Commit (`*_ADELE_SHA`) und/oder den Inhalt
+  (`*_ADELE_TREE`, Git-Tree der ausgelieferten Overlay). Mit Tree-Pin wird der neueste Commit von
+  REF/development/main mit genau diesem Tree genommen; ein unvollständiger oder abweichender Push
+  hat einen anderen Tree und wird abgelehnt. Sind beide gesetzt, muss der Commit diesen Tree haben.
+  Kein Absenken von Mindestversionen, kein Rückfall auf bewegliche Branches.
+- `set-pins.sh` schreibt nach dem Push Commit und Tree (aufgelöst über die Tree-Pins).
+- Jeder Pflichtjob lädt einen Satz `adele-shas-<key>-<sha>` hoch (Tool-Commit und -Tree, je Begleiter
+  Quelle, Commit, Version, Tree; beim Upgrade zusätzlich der Vorgängerstand als `.previous.tsv`).
+- `release-gate.sh`: Baumprüfung (`tools/tree_check.py`: jeder von Workflows und Skripten
+  aufgerufene Pfad ist im Commit, nichts Getracktes ist ignoriert), Pins gesetzt und auflösbar,
+  Versionen, Story-Abdeckung, alle Pflichtjobs beider Datenbanken erfolgreich und nicht übersprungen
+  (einschließlich Pflichtschritten wie „Behat features“), jeder Satz gleich dem gepinnten Stand,
+  Vorgängerstand gleich `integration.yml`, Browser je Datenbank ≥ 19 bestanden, 0 fehlgeschlagen,
+  0 übersprungen, 0 flaky.
+- Gegenproben des Gates (lokal mit einem `gh`-Stellvertreter auf Fixture-Läufen): grün im
+  Normalfall, rot bei fehlendem Helfer, leeren/falschen Pins, übersprungenem oder fehlendem Job,
+  übersprungenem Behat-Schritt, abweichendem MariaDB-Commit, fehlendem Bericht oder Satz, flaky,
+  übersprungenem Browser-Test, weniger als 19 Tests, anderem Vorgängerstand, anderem Tool-Commit.

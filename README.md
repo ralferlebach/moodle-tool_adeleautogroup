@@ -13,7 +13,7 @@ Requirements
 
 * Moodle 4.5 (MOODLE_405_STABLE). No claim for Moodle 5.x (decision D08).
 * PHP 8.2 or 8.3. MariaDB or PostgreSQL.
-* `local_adele`, `mod_adele` and `enrol_adele` at version 2026120101 or newer (local_adele #20: inverse read API with its node index), `enrol_adele`
+* `local_adele`, `mod_adele` and `enrol_adele` at version 2026120200 or newer (local_adele #20: inverse read API with its node index, path and index written as one), `enrol_adele`
   enabled. Without them, or with `enrol_adele` disabled, the tool changes nothing and says why.
 
 
@@ -72,6 +72,11 @@ The rules for keeping hands off:
   as **legacy** (decision E1): they keep their phase, the course page shows a notice, and a
   confirmed "Review legacy sources" keeps the ones that qualify now and drops the others. Nothing
   is cleaned up automatically.
+* After an upgrade, a membership the earlier build marked is taken over only with a proof of its
+  origin (added strictly after its record or after this installation of the tool started). A
+  marked membership of exactly that second cannot be told apart from one of an earlier
+  installation: it is **unclear**, treated as the person's own (never removed by the tool), and the
+  course page names how many there are; remove them by hand if they are not wanted.
 
 
 Pages and capabilities

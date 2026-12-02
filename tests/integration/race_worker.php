@@ -15,9 +15,10 @@
 // along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * M07, process B: waits for A at its barrier (file A-ready), then changes what A is about to act
- * on - removes and adds a person by hand (readd), or changes a rule (rulechange) - and announces
- * the end (file B-done).
+ * M07, P01, C01-C03, process B: waits for A at its barrier (file A-ready), then changes what A is
+ * about to act on - removes and adds a person by hand (readd), changes a rule (rulechange),
+ * deletes data through the privacy API for one person (privacy) or everyone in the course
+ * (privacyall), or runs the course (run) - and announces the end (file B-done).
  *
  * @package    tool_adeleautogroup
  * @copyright  2026 Ralf Erlebach
@@ -32,7 +33,9 @@ require_once($CFG->dirroot . '/group/lib.php');
 
 use tool_adeleautogroup\local\rules;
 
-[$options] = cli_get_params(['barrier' => '', 'mode' => '', 'groupid' => 0, 'userid' => 0, 'courseid' => 0, 'ruleid' => 0]);
+[$options] = cli_get_params(['barrier' => '', 'mode' => '', 'groupid' => 0, 'userid' => 0, 'courseid' => 0, 'ruleid' => 0,
+    'lpid' => 0, 'courses' => '']);
+require_once(__DIR__ . '/../fixtures/adele_world.php');
 if (getenv('ADELEAUTOGROUP_INTEGRATION') !== 'writes-test-data' || !is_dir($options['barrier'])) {
     cli_error('race_worker: integration site and an existing --barrier directory required', 2);
 }
@@ -69,7 +72,41 @@ switch ($options['mode']) {
         );
         $stamp('CHANGE_DONE');
         break;
+    case 'privacyall':
+        // N03 (c): the deletion of everyone's data in the course context.
+        $stamp('CHANGE_START');
+        \tool_adeleautogroup\privacy\provider::delete_data_for_all_users_in_context(
+            context_course::instance((int) $options['courseid'])
+        );
+        $stamp('CHANGE_DONE');
+        break;
+    case 'run':
+        // N03 (b): a run of the course while the cleanup waits.
+        $stamp('CHANGE_START');
+        $result = (new \tool_adeleautogroup\local\reconciler())->run((int) $options['courseid'], 'manual', true);
+        cli_writeln('RUN ' . json_encode(['status' => $result->status, 'counts' => $result->counts]));
+        $stamp('CHANGE_DONE');
+        break;
+    case 'pathupdate':
+        // X02: a save of the path through local_adele (waits for the path lock).
+        $stamp('CHANGE_START');
+        \local_adele\learning_paths::update_learning_path(['id' => (int) $options['lpid'],
+            'json' => tool_adeleautogroup_adele_world::json(array_map('intval', explode(',', $options['courses'])))]);
+        $stamp('CHANGE_DONE');
+        break;
+    case 'pathdelete':
+        // X02: the path deleted through local_adele.
+        $stamp('CHANGE_START');
+        \local_adele\learning_paths::delete_learning_path(['learningpathid' => (int) $options['lpid']]);
+        $stamp('CHANGE_DONE');
+        break;
+    case 'refresh':
+        // X02: a refresh of the same path at the same time.
+        $stamp('CHANGE_START');
+        cli_writeln('REFRESH ' . json_encode(\local_adele\node_index::refresh((int) $options['lpid'])));
+        $stamp('CHANGE_DONE');
+        break;
     default:
-        cli_error('race_worker: --mode=readd|rulechange|privacy', 2);
+        cli_error('race_worker: --mode=readd|rulechange|privacy|privacyall|run|pathupdate|pathdelete|refresh', 2);
 }
 touch("{$barrier}/B-done");

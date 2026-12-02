@@ -112,13 +112,14 @@ class reconciler {
     }
 
     /**
-     * Call the test seam.
+     * Call the test seam (also from cleanup: point 'cleanup', after the candidates are read and
+     * before the course lock is taken).
      *
      * @param string $point The point.
      * @param array $context What the point knows.
      * @return void
      */
-    private static function hook(string $point, array $context): void {
+    public static function hook(string $point, array $context): void {
         if (self::$hook) {
             (self::$hook)($point, $context);
         }
@@ -222,8 +223,9 @@ class reconciler {
     private function memberships(int $courseid, \stdClass $result, bool $apply): void {
         $live = array_filter($result->targets, fn($t) => $t->state === 'ok' || $t->state === 'new');
         if ($apply) {
-            // Before anything else, and also for a course without live targets (AG-05).
-            cleanup::expired_holds($courseid);
+            // Before anything else, and also for a course without live targets (AG-05); the run
+            // holds the course lock already.
+            cleanup::expired_holds($courseid, null, true);
         }
         if (!$live) {
             return;

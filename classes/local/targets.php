@@ -233,14 +233,9 @@ class targets {
     public static function link(\stdClass $target, int $groupid): void {
         global $DB;
         self::assert_needs_repair($target);
-        $group = groups_get_group($groupid);
-        if (
-            !$group || (int) $group->courseid !== (int) $target->courseid
-                || self::group_taken_by_other_target((int) $target->courseid, $groupid, $target->mapkey)
-                || (self::is_existing($target) && $DB->record_exists(self::TABLE, ['courseid' => $target->courseid,
-                    'mapkey' => 'g:' . $groupid]))
-        ) {
-            throw new \moodle_exception('error_group', 'tool_adeleautogroup');
+        $refusal = self::link_refusal($target, $groupid);
+        if ($refusal !== null) {
+            throw new \moodle_exception($refusal, 'tool_adeleautogroup', '', 'g:' . $groupid);
         }
         if (self::is_existing($target)) {
             self::repoint($target, $groupid, 'linked');
@@ -250,6 +245,52 @@ class targets {
             'id' => $target->id, 'groupid' => $groupid, 'status' => self::OK, 'origin' => 'linked', 'timemodified' => time(),
         ]);
         self::forget_members($target);
+    }
+
+    /**
+     * Why a group cannot replace the group of a target, or null when it can (re-audit 2026120101, N05).
+     *
+     * Refused: a group of another course, the group of another working target, and - for the
+     * target of existing-group rules - a group that already has its own target (its memberships
+     * and exceptions would have two owners). A group that rules name but that has no target yet
+     * (rule saved, never run) is accepted only when the rules then sharing it agree on removal and
+     * grouping, as rules::validate() demands of every rule; otherwise error_policyconflict.
+     *
+     * @param \stdClass $target The target record.
+     * @param int $groupid The group wanted.
+     * @return string|null A language string key of the tool, or null.
+     */
+    public static function link_refusal(\stdClass $target, int $groupid): ?string {
+        global $DB;
+        $courseid = (int) $target->courseid;
+        $group = groups_get_group($groupid);
+        if (
+            !$group || (int) $group->courseid !== $courseid
+                || self::group_taken_by_other_target($courseid, $groupid, (string) $target->mapkey)
+        ) {
+            return 'error_group';
+        }
+        if (!self::is_existing($target)) {
+            return null;
+        }
+        if ($DB->record_exists(self::TABLE, ['courseid' => $courseid, 'mapkey' => 'g:' . $groupid])) {
+            return 'error_group';
+        }
+        // The rules as they would be after the repair: the union is fine only if they agree.
+        $old = (int) substr((string) $target->mapkey, 2);
+        $rules = rules::get_rules($courseid, true);
+        foreach ($rules as $rule) {
+            if ($rule->mode === 'existing' && (int) $rule->groupid === $old) {
+                $rule->groupid = $groupid;
+            }
+        }
+        $structure = structure::discover($courseid, course_config::get_or_default($courseid), new adele_adapter());
+        foreach (resolver::resolve($rules, $structure) as $spec) {
+            if ($spec->mapkey === 'g:' . $groupid && $spec->conflict) {
+                return 'error_policyconflict';
+            }
+        }
+        return null;
     }
 
     /**

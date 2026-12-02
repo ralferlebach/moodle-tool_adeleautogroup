@@ -64,9 +64,33 @@ Userpfad, `enrol_adele\local\reconciler::reconcile_user()`).
 | Finaler Archivvergleich | `release.yml` (M09) |
 | Bestandsnamen (`cli/audit_names.php`) | nur bei produktiv installiertem Vorbuild nötig; bei Neuinstallation nicht anwendbar |
 
+## Re-Audit 2026120101 – Nacharbeit N01–N05
+
+| Anforderung | Automatisiert in |
+|---|---|
+| N01 Helfer im Commit, Pfadprüfung | Job „Stale files“ in `moodle-plugin-ci-main.yml` (`tools/tree_check.py`), Release-Gate Schritt 1 |
+| N01 SHA-Sätze aller Pflichtjobs, beide Datenbanken, Vorgängerstand, flaky/skip rot | `ci-record.sh` in jedem Pflichtjob, `release-gate.sh`; Gegenproben des Gates (Nachweis `gate-gegenproben/`) |
+| N02 Herkunftsbeweis, gleiche Sekunde unklar, Policy an/aus | `legacy_test::test_migration_needs_proof_of_origin` (Datenprovider), `legacy_test::test_identities_of_the_first_migration_are_checked_again` |
+| N02 Upgrade von 2026112800 und 2026120100, beide Datenbanken | `integration.yml` Job `upgrade` (Matrix `from` × `database`) → U01, U02, U03 (echte eigene Zeile, fremder Marker gleicher Sekunde, manuell entfernt/hinzugefügt, Policy an und aus), M08 |
+| N03 (a) Hold-Verlängerung während des Sweeps | C01 (zwei Prozesse, Barriere `cleanup`) |
+| N03 (b) Phase neu gestartet während der Retention | C02 |
+| N03 (c) Massenlöschung wartet auf laufende Neuanlage | C03 |
+| N03 (d) Rollback, Retention, Kurs-/Nutzerlöschung, Suspendierung, Neueinschreibung | `cleanup_test` (4 Tests), `security_test::test_ledger_retention`, `lifecycle_test::test_user_and_course_deletion`, `provider_test::test_hold_identity_and_end` |
+| N04 parallele Änderungen, Rebuild während Änderung/Löschung, parallele Refreshes | X02 (a)–(e), zwei Prozesse, Barrieren `locked`/`listed` an `node_index` |
+| N04 veraltete Treffer, fehlende Zeilen, Vorschau ohne Schreiben | X03, local `issue20_inverse_node_course_api_test` (`test_read_api_never_writes`, `test_write_is_atomic`, `test_rebuild_reads_the_json_stored_now`) |
+| N05 Reparatur auf Gruppe einer Regel ohne Ziel | `config_test::test_repair_onto_group_of_rule_without_target` |
+
 ## Gegenproben
 
-28 absichtlich falsche Varianten (Nachweis `mutationen/`); jede macht die genannten Tests rot:
+42 absichtlich falsche Varianten (Nachweis `mutationen/`, Stand 2026120200); jede macht die genannten Tests rot.
+
+**Korrektur zu 2026120101:** Dort hieß es „28 Gegenproben, alle rot“. Das stimmte nicht: R1 (keine
+frische Prüfung vor dem Entfernen) und P2 (Hold im Lauf ignoriert) waren im ersten Lauf *nicht* rot
+und wurden danach nicht wiederholt – beide Prüfungen wurden durch die später eingeführte Prüfung in
+der Transaktion der Person (`still_as_planned()`) verdeckt. Seit 2026120200 haben beide eigene Tests
+(`race_test::test_row_swapped_without_event_is_not_removed`, `race_test::test_held_person_is_not_planned`)
+und sind rot. Ebenso war C01 in seiner ersten Fassung nicht trennscharf (die Barriere griff am ersten
+Kurs mit Holds, nicht am Kurs des Szenarios); `race_runner.php` hält jetzt nur am Kurs des Szenarios.
 
 | Variante | Fehler, den sie wieder einführt | rot in |
 |---|---|---|
@@ -75,7 +99,7 @@ Userpfad, `enrol_adele\local\reconciler::reconcile_user()`).
 | M3 | Phasenende schon bei Sperre | `reconciler_test`, `sources_test` |
 | M4 | Opt-in und Revision ignoriert | `safety_test`, `config_test` |
 | S1 | nie wirksame Quellen gespeichert | `sources_test`; Integration M02 |
-| R1 | keine frische Prüfung vor dem Entfernen | `race_test`; Integration M07 |
+| R1 | keine frische Prüfung vor dem Entfernen | `race_test` (`test_row_swapped_without_event_is_not_removed`) |
 | R2 | keine frische Prüfung vor dem Hinzufügen | `race_test` |
 | R3 | Eigentum ohne gespeicherte Identität (`gmid`) | `race_test`, `legacy_test` |
 | R4 | kein Rollback | `race_test` |
@@ -85,24 +109,38 @@ Userpfad, `enrol_adele\local\reconciler::reconcile_user()`).
 | A3 | Reparatur intakter Ziele | `config_test` |
 | V1 | Name verborgener Hosts im Gruppennamen | `security_test` |
 | P1 | kein Hold nach Privacy-Löschung | `provider_test` |
-| P2 | Hold im Lauf ignoriert | `provider_test` |
+| P2 | Hold im Lauf ignoriert | `race_test` (`test_held_person_is_not_planned`) |
 | O2 | keine Prüfung des Plans in der Transaktion der Person | `race_test` |
 | O3 | Entfernen ungeprüft | `race_test` |
 | L1 | Altquellen-Prüfung behält alles | `legacy_test` |
-| L2 | Migration übernimmt Marker ohne Herkunftsnachweis | `legacy_test` |
 | H1 | Hold endet nie | `provider_test` |
 | H2 | Hold ohne Einschreibungsidentität | `provider_test` |
 | G1 | Verknüpfen ohne Mitziehen der Regel | `config_test` |
 | G2 | Neuanlage ohne Gruppierung der Regel | `config_test` |
 | G3 | Reparaturseite wie vor 2026120101 | Playwright `repair.spec.js` |
-| I1 | local_adele pflegt den Knotenindex nicht | local `issue20_inverse_node_course_api_test` |
 | I2 | Indextreffer nicht gegen das JSON geprüft | local `issue20_inverse_node_course_api_test` |
 | I3 | kein Vertrag für gelöschte Kurse | local `issue20_inverse_node_course_api_test` |
+| U1 | Herkunftsbeweis akzeptiert dieselbe Sekunde (`>=`) | `legacy_test` |
+| U2 | Herkunftsbeweis ohne Installationszeit | `legacy_test` |
+| U3 | Identitäten des ersten 2026120101-Schritts nicht erneut geprüft | `legacy_test` |
+| U4 | unklare Zeile bleibt *managed* bis zum nächsten Lauf | `legacy_test` |
+| U5 | Zeile ohne Beweis übernommen | `legacy_test` |
+| C1 | Holds außerhalb des Locks gelesen, nach ID gelöscht | Integration C01 |
+| C2 | Retention außerhalb des Locks gelesen, nach ID gelöscht | Integration C02 |
+| C3 | Massen-Privacy ermittelt die Personen vor dem Lock | Integration C03 |
+| C4 | Fehler beim Aufräumen wird committet | `cleanup_test` |
+| C5 | kein Aufräumen gelöschter Kurse/Personen im Sweep | `cleanup_test` |
+| N1 | Verknüpfen ohne Policy-Prüfung | `config_test` |
+| I4 | Refresh ohne Pfad-Lock | Integration X02 (e) |
+| I5 | Lese-API repariert (schreibt) | local `issue20_inverse_node_course_api_test`, Integration X03 |
+| I6 | Rebuild mit vorher gelesenem JSON | local `issue20_inverse_node_course_api_test`, Integration X02 (b, c) |
+| I7 | Speichern ohne Index (ersetzt I1) | local `issue20_inverse_node_course_api_test` |
+| I8 | Pfad und Index nicht atomar | local `issue20_inverse_node_course_api_test` |
 
 ## Nicht automatisiert / offen
 
 - Behat mit JavaScript läuft nur in der CI (lokal kein Chromedriver); die Szenarien des Tools brauchen
   kein JavaScript und liefen lokal (PostgreSQL).
-- Browser lokal nur auf PostgreSQL; MariaDB im Browser erst in der CI (`playwright.yml`, Matrix).
 - GitHub-Läufe (CI, Browser, Integration, Release-Gate) entstehen erst nach dem Push der vier Stände
-  2026120101; `.github/adele-pins.env` ist bis dahin leer (`.github/scripts/set-pins.sh` füllt es).
+  2026120200. Die Begleiter sind über ihre Git-Trees gepinnt (`*_ADELE_TREE`), die Pins stimmen also
+  schon vor dem Push; `.github/scripts/set-pins.sh` trägt danach zusätzlich die Commits ein.

@@ -229,4 +229,5 @@ $string['targetstatus_missing'] = 'Gruppe fehlt';
 $string['targetstatus_ok'] = 'OK';
 $string['task_reconcile_course'] = 'Automatische Gruppen eines Kurses abgleichen';
 $string['task_sweep'] = 'Automatische Gruppen abgleichen (Durchlauf)';
+$string['unclear_notice'] = '{$a} Mitgliedschaft(en) tragen die Markierung dieses Tools, beim Upgrade ließ sich aber nicht belegen, dass diese Installation sie angelegt hat (in derselben Sekunde wie Installation und Datensatz hinzugefügt). Sie gelten als eigene Mitgliedschaften der Personen und werden von der Automatik nie entfernt. Sollen sie weg, entfernen Sie sie auf Moodles Gruppenseite.';
 $string['unknownpath'] = 'Unbekannter Lernpfad';

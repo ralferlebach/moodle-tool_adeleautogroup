@@ -229,4 +229,5 @@ $string['targetstatus_missing'] = 'Group missing';
 $string['targetstatus_ok'] = 'OK';
 $string['task_reconcile_course'] = 'Reconcile the automatic groups of a course';
 $string['task_sweep'] = 'Reconcile automatic groups (sweep)';
+$string['unclear_notice'] = '{$a} membership(s) carry the marker of this tool, but at the upgrade it could not be proven that this installation added them (added in the same second as the installation and the record). They are treated as memberships of their own and are never removed by the automation. If they should go, remove them on Moodle\'s group page.';
 $string['unknownpath'] = 'Unknown learning path';

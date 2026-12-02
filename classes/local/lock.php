@@ -44,4 +44,27 @@ class lock {
         }
         return $lock;
     }
+
+    /**
+     * Do something under the lock of a course if the lock can be had within $timeout seconds.
+     * Housekeeping (cleanup) uses this: a course that is busy is left for the next sweep instead
+     * of holding the sweep up.
+     *
+     * @param int $courseid The course.
+     * @param callable $work What to do; its return value is returned.
+     * @param int $timeout Seconds to wait.
+     * @return mixed The return value of $work, or null when the lock was not had.
+     */
+    public static function try_course(int $courseid, callable $work, int $timeout = 5) {
+        $factory = \core\lock\lock_config::get_lock_factory('tool_adeleautogroup');
+        $lock = $factory->get_lock('course' . $courseid, $timeout);
+        if (!$lock) {
+            return null;
+        }
+        try {
+            return $work();
+        } finally {
+            $lock->release();
+        }
+    }
 }

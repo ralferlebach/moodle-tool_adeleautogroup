@@ -47,7 +47,7 @@ use local_adele\enrol_state;
  */
 class adele_adapter {
     /** @var int The ADELE build whose read API this adapter is written against (local_adele #20). */
-    const MIN_VERSION = 2026120101;
+    const MIN_VERSION = 2026120200;
 
     /** @var int How many ids go into one IN (...) list. */
     const CHUNK = 1000;

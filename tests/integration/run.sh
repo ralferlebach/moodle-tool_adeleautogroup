@@ -57,10 +57,14 @@ export AG_TOOLDIR="$tools"
 } > "$out/00-environment.txt" 2>&1
 cat "$out/00-environment.txt"
 
+# The scenarios run from the copy installed in the site (they include its config.php relative to
+# themselves); this script may be called from the repository checkout next to it (the CI does).
+installed="$moodle/admin/tool/adeleautogroup/tests/integration"
+[[ -f "$installed/scenario.php" ]] || { echo "no scenario driver installed in $installed" >&2; exit 2; }
 rc=0
 for m in "${scenarios[@]}"; do
   echo "== $m"
-  if php "$here/scenario.php" --scenario="$m" --out="$out" > "$out/$m-stdout.txt" 2>&1; then
+  if php "$installed/scenario.php" --scenario="$m" --out="$out" > "$out/$m-stdout.txt" 2>&1; then
     tail -1 "$out/$m-result.txt"
   else
     rc=1

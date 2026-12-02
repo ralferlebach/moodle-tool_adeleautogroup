@@ -1023,7 +1023,11 @@ function scenario_x01(scenario $s): void {
         $new = $plan($sql, ['courseid' => $z], "api-{$total}");
         $plan($like, ['a' => '%course_node_id%', 'b' => '%' . $z . '%'], "like-{$total}");
         if ($pg) {
-            $seq = preg_match('/Seq Scan on \S*local_adele_(lp_nodes|learning_paths)\b/', $new);
+            // The index table is never read whole; the path table not at the large size (with a few
+            // hundred paths the planner may read the small table whole - a cost decision, not a
+            // missing index; the looked-at rows below show the work).
+            $seq = preg_match('/Seq Scan on \S*local_adele_lp_nodes\b/', $new)
+                || ($total >= 2000 && preg_match('/Seq Scan on \S*local_adele_learning_paths\b/', $new));
             // The index access to lp_nodes: an index (only) scan, or a bitmap heap scan fed by the index.
             preg_match_all('/(?:Index (?:Only )?Scan using \S+|Bitmap Heap Scan) on \S*local_adele_lp_nodes\b[^\n]*?'
                 . 'actual time=\S+ rows=(\d+)/', $new, $m);
@@ -1045,7 +1049,8 @@ function scenario_x01(scenario $s): void {
             $seq = 0;
             $looked = -1;
             foreach ($tables as $name => $t) {
-                if (($t['access_type'] ?? '') === 'ALL') {
+                $isindex = preg_match('/lp_nodes$/', $name) || $name === 'n';
+                if (($t['access_type'] ?? '') === 'ALL' && ($isindex || $total >= 2000)) {
                     $seq = 1;
                 }
                 if (preg_match('/lp_nodes$/', $name) || $name === 'n') {
@@ -1053,7 +1058,7 @@ function scenario_x01(scenario $s): void {
                 }
             }
         }
-        $s->check(!$seq, "{$total}: no full scan of the index or the path table in the API's plan");
+        $s->check(!$seq, "{$total}: no full scan of the index (nor, at 2000, of the path table) in the API's plan");
         $observe[$total] = ['reads' => $reads, 'looked' => $looked];
         $s->note("{$total}: index rows looked at by the plan: {$looked}");
     }
@@ -1062,4 +1067,459 @@ function scenario_x01(scenario $s): void {
         $observe[200]['looked'] === 3 && $observe[2000]['looked'] === 3,
         'the plan looks at the three relevant index rows only, with 200 and with 2000 paths'
     );
+}
+
+/**
+ * The hold of a person in a course, as the database has it now (logged).
+ *
+ * @param scenario $s The scenario.
+ * @param int $courseid The course.
+ * @param int $userid The person.
+ * @param string $label Label.
+ * @return \stdClass|null
+ */
+function hold_of(scenario $s, int $courseid, int $userid, string $label): ?\stdClass {
+    global $DB;
+    $hold = $DB->get_record('tool_adeleautogroup_hold', ['courseid' => $courseid, 'userid' => $userid]) ?: null;
+    $s->note("{$label}: hold " . ($hold ? json_encode($hold) : 'none'));
+    return $hold;
+}
+
+/**
+ * C01 - N03 (a): the sweep has read that a hold expired (its enrolment is gone, the person came
+ * back with a new one) and waits before the course lock; meanwhile a second privacy request for
+ * the person extends the hold to the new enrolment. The sweep reads the hold again under the lock
+ * and keeps it: the second request is not lost, the person is not added back.
+ *
+ * @param scenario $s The scenario.
+ * @return void
+ */
+function scenario_c01(scenario $s): void {
+    $z = $s->course('C01 Z');
+    $h = $s->course('C01 H');
+    $lp = $s->path([$z], 'C01 Pfad');
+    $s->embed($lp, $h);
+    $group = (int) $s->gen->create_group(['courseid' => $z, 'name' => 'C01 G'])->id;
+    course_config::set_roles($z, true, false);
+    $s->rule($z, ['groupid' => $group, 'lpid' => $lp]);
+    $s->activate($z);
+    $p = $s->learner($lp, $h);
+    $s->cron('aktivierung');
+    $context = \context_course::instance($z);
+    \tool_adeleautogroup\privacy\provider::delete_data_for_users(
+        new \core_privacy\local\request\approved_userlist($context, 'tool_adeleautogroup', [$p])
+    );
+    $first = hold_of($s, $z, $p, 'nach-erstem-antrag');
+    // The enrolment of the hold ends, a new one starts - no run, no sweep in between.
+    $s->enrolment($s->adele_ue($lp, $z, $p), null);
+    $s->grant($lp, $p);
+    $new = $s->adele_ue($lp, $z, $p);
+    $s->check(
+        $first && $new && strpos(',' . $first->ueids . ',', ',' . $new->id . ',') === false,
+        'the hold is expired as read: its enrolment is gone, the new one is not in it'
+    );
+    $barrier = make_barrier($s);
+    $results = run_pair(
+        $s,
+        $barrier,
+        'holds',
+        ['--job=holds', '--courseid=' . $z, '--point=cleanup', '--wait=8'],
+        ['--mode=privacy', '--courseid=' . $z, '--userid=' . $p]
+    );
+    $s->check(strpos($results['worker'], 'CHANGE_DONE') !== false, 'the second request ran while the sweep waited');
+    $after = hold_of($s, $z, $p, 'nach-sweep');
+    $s->check(
+        $after !== null && strpos(',' . $after->ueids . ',', ',' . $new->id . ',') !== false,
+        'the hold extended to the new enrolment is kept'
+    );
+    $s->cron('danach');
+    $s1 = $s->snapshot($z, 'danach');
+    $s->check(
+        $s->ledger($s1, $group, $p) === null && $s->core_member($s1, $group, $p) === null,
+        'the person is not added back'
+    );
+}
+
+/**
+ * C02 - N03 (b): the ledger retention has read that a course has an ended phase past the
+ * retention and waits before the course lock; meanwhile a run starts the phase again (the person
+ * came back). The retention reads again under the lock and deletes nothing: neither the record
+ * nor its sources are lost.
+ *
+ * @param scenario $s The scenario.
+ * @return void
+ */
+function scenario_c02(scenario $s): void {
+    global $DB;
+    $z = $s->course('C02 Z');
+    $h = $s->course('C02 H');
+    $lp = $s->path([$z], 'C02 Pfad');
+    $s->embed($lp, $h);
+    $group = (int) $s->gen->create_group(['courseid' => $z, 'name' => 'C02 G'])->id;
+    course_config::set_roles($z, true, false);
+    $s->rule($z, ['groupid' => $group, 'lpid' => $lp, 'removepolicy' => 1]);
+    $s->activate($z);
+    $p = $s->learner($lp, $h);
+    $s->cron('aktivierung');
+    $s->enrolment($s->adele_ue($lp, $z, $p), null);
+    $s->cron('ausgeschrieben');
+    $s1 = $s->snapshot($z, 'beendet');
+    $s->check(($s->ledger($s1, $group, $p)[4] ?? '') === 'ended', 'the phase ended');
+    // Past the retention (test data of the disposable site), then the person comes back - no run.
+    set_config('ledgerretention', 1, 'tool_adeleautogroup');
+    $DB->set_field(
+        'tool_adeleautogroup_member',
+        'timemodified',
+        time() - 3 * DAYSECS,
+        ['courseid' => $z, 'userid' => $p]
+    );
+    $s->grant($lp, $p);
+    $barrier = make_barrier($s);
+    $results = run_pair(
+        $s,
+        $barrier,
+        'ledger',
+        ['--job=ledger', '--courseid=' . $z, '--point=cleanup', '--wait=8'],
+        ['--mode=run', '--courseid=' . $z]
+    );
+    set_config('ledgerretention', 365, 'tool_adeleautogroup');
+    $s->check(strpos($results['runner'], '"deleted":0') !== false, 'the retention deleted nothing');
+    $s2 = $s->snapshot($z, 'nach-retention');
+    $s->check(($s->ledger($s2, $group, $p)[4] ?? '') === 'managed', 'the phase started again is kept');
+    $sources = $DB->count_records_sql(
+        "SELECT COUNT(1) FROM {tool_adeleautogroup_source} s JOIN {tool_adeleautogroup_member} m ON m.id = s.memberid
+          WHERE m.courseid = :c AND m.userid = :u",
+        ['c' => $z, 'u' => $p]
+    );
+    $s->check($sources > 0, 'its sources are kept');
+    $s->check($s->core_member($s2, $group, $p) !== null, 'the person is in the group');
+}
+
+/**
+ * C03 - N03 (c): a run is adding a new person (barrier between its plan and its change, course
+ * lock held) while everyone's data in the course is deleted through the privacy API. The deletion
+ * waits for the lock and reads the people under it: the new person is included, no record stays.
+ *
+ * @param scenario $s The scenario.
+ * @return void
+ */
+function scenario_c03(scenario $s): void {
+    $z = $s->course('C03 Z');
+    $h = $s->course('C03 H');
+    $lp = $s->path([$z], 'C03 Pfad');
+    $s->embed($lp, $h);
+    $group = (int) $s->gen->create_group(['courseid' => $z, 'name' => 'C03 G'])->id;
+    course_config::set_roles($z, true, false);
+    $s->rule($z, ['groupid' => $group, 'lpid' => $lp]);
+    $s->activate($z);
+    $p1 = $s->learner($lp, $h);
+    $s->cron('aktivierung');
+    $q = $s->learner($lp, $h);
+    $barrier = make_barrier($s);
+    $results = run_pair(
+        $s,
+        $barrier,
+        'privacyall',
+        ['--courseid=' . $z, '--point=person', '--wait=8'],
+        ['--mode=privacyall', '--courseid=' . $z]
+    );
+    preg_match('/RUNNER_END (\d+\.\d+)/', $results['runner'], $a);
+    preg_match('/CHANGE_DONE (\d+\.\d+)/', $results['worker'], $b);
+    $s->check($a && $b && (float) $b[1] >= (float) $a[1], 'the deletion waited for the run (course lock)');
+    $s->check(strpos($results['runner'], '"added":1') !== false, 'the run added the new person');
+    $s1 = $s->snapshot($z, 'nach-loeschung');
+    $s->check(
+        $s->ledger($s1, $group, $q) === null && $s->ledger($s1, $group, $p1) === null,
+        'no record stays, also not of the person added meanwhile'
+    );
+    $s->check(hold_of($s, $z, $q, 'Q') !== null && hold_of($s, $z, $p1, 'P1') !== null, 'both are held');
+    $s->cron('danach');
+    $s2 = $s->snapshot($z, 'danach');
+    $s->check($s->ledger($s2, $group, $q) === null, 'no record comes back');
+    $s->check($s->core_member($s2, $group, $q) == $s->core_member($s1, $group, $q), 'the membership stays as it was');
+}
+
+/**
+ * The node courses of a path in the index and in its stored JSON (logged).
+ *
+ * @param scenario $s The scenario.
+ * @param int $lpid The path.
+ * @param string $label Label.
+ * @return array [int[] index, int[] json]
+ */
+function index_and_json(scenario $s, int $lpid, string $label): array {
+    global $DB;
+    $index = array_map('intval', $DB->get_fieldset_select('local_adele_lp_nodes', 'courseid', 'learningpathid = ?', [$lpid]));
+    sort($index);
+    $json = \local_adele\enrol_state::get_node_courseids_of_learningpath($lpid);
+    sort($json);
+    $s->note("{$label}: path {$lpid} index [" . implode(',', $index) . '] json [' . implode(',', $json) . ']');
+    return [$index, $json];
+}
+
+/**
+ * X02 - local_adele's node index under concurrent writes (re-audit 2026120101, N04), two
+ * processes with a barrier at a point of node_index's test seam:
+ * (a) two saves of the same path: the second waits for the path lock; index = stored JSON;
+ * (b) the rebuild has read its list of paths, meanwhile a path is saved: the rebuild indexes the
+ *     JSON stored when it gets there, never an older copy;
+ * (c) the rebuild has read its list, meanwhile a path is deleted: its rows go, no error;
+ * (d) the rebuild holds the lock of a path, a save of it waits and wins afterwards;
+ * (e) two refreshes of the same path at once: no duplicate key, one set of rows.
+ *
+ * @param scenario $s The scenario.
+ * @return void
+ */
+function scenario_x02(scenario $s): void {
+    global $DB;
+    $c = [];
+    foreach ([1, 2, 3, 4, 5] as $i) {
+        $c[$i] = $s->course("X02 K{$i}");
+    }
+    $consistent = function (int $lpid, string $label, array $expected) use ($s) {
+        [$index, $json] = index_and_json($s, $lpid, $label);
+        sort($expected);
+        $s->check($index === $json && $json === $expected, "{$label}: index = stored JSON = [" . implode(',', $expected) . ']');
+    };
+    $waited = function (array $results, string $label) use ($s) {
+        preg_match('/RUNNER_END (\d+\.\d+)/', $results['runner'], $a);
+        preg_match('/CHANGE_DONE (\d+\.\d+)/', $results['worker'], $b);
+        $s->check($a && $b && (float) $b[1] >= (float) $a[1], "{$label}: the second writer waited for the path lock");
+    };
+
+    // Part (a): two saves of the same path.
+    $p = $s->path([$c[1]], 'X02 a');
+    $results = run_pair($s, make_barrier($s), 'a', ['--job=pathupdate', '--lpid=' . $p, '--courses=' . $c[2],
+        '--point=locked', '--wait=3'], ['--mode=pathupdate', '--lpid=' . $p, '--courses=' . $c[3]]);
+    $waited($results, '(a)');
+    $consistent($p, '(a)', [$c[3]]);
+
+    // Part (b): saved while the rebuild is under way.
+    $p = $s->path([$c[1]], 'X02 b');
+    run_pair(
+        $s,
+        make_barrier($s),
+        'b',
+        ['--job=rebuild', '--lpid=' . $p, '--point=listed', '--wait=8'],
+        ['--mode=pathupdate', '--lpid=' . $p, '--courses=' . $c[4]]
+    );
+    $consistent($p, '(b)', [$c[4]]);
+
+    // Part (c): deleted while the rebuild is under way.
+    $p = $s->path([$c[1], $c[5]], 'X02 c');
+    run_pair(
+        $s,
+        make_barrier($s),
+        'c',
+        ['--job=rebuild', '--lpid=' . $p, '--point=listed', '--wait=8'],
+        ['--mode=pathdelete', '--lpid=' . $p]
+    );
+    $s->check(!$DB->record_exists('local_adele_learning_paths', ['id' => $p])
+        && !$DB->record_exists('local_adele_lp_nodes', ['learningpathid' => $p]), '(c): path and rows gone, no error');
+
+    // Part (d): the rebuild holds the lock of the path; a save waits and wins.
+    $p = $s->path([$c[1]], 'X02 d');
+    $results = run_pair(
+        $s,
+        make_barrier($s),
+        'd',
+        ['--job=rebuild', '--lpid=' . $p, '--point=locked', '--wait=3'],
+        ['--mode=pathupdate', '--lpid=' . $p, '--courses=' . $c[2] . ',' . $c[5]]
+    );
+    $waited($results, '(d)');
+    $consistent($p, '(d)', [$c[2], $c[5]]);
+
+    // Part (e): two refreshes at once, after a write past local_adele that the index does not know yet.
+    $p = $s->path([$c[1]], 'X02 e');
+    $DB->set_field('local_adele_learning_paths', 'json', \tool_adeleautogroup_adele_world::json([$c[3], $c[4]]), ['id' => $p]);
+    $results = run_pair(
+        $s,
+        make_barrier($s),
+        'e',
+        ['--job=refresh', '--lpid=' . $p, '--point=locked', '--wait=3'],
+        ['--mode=refresh', '--lpid=' . $p]
+    );
+    $waited($results, '(e)');
+    $s->check(strpos($results['runner'] . $results['worker'], 'uplicate') === false, '(e): no duplicate key');
+    $consistent($p, '(e)', [$c[3], $c[4]]);
+}
+
+/**
+ * A fingerprint of tables (rows ordered by id), to show that nothing was written.
+ *
+ * @param string[] $tables Tables without prefix.
+ * @return string[] table => sha1 of its rows
+ */
+function fingerprint(array $tables): array {
+    global $DB;
+    $out = [];
+    foreach ($tables as $table) {
+        $out[$table] = sha1(json_encode(array_values($DB->get_records($table, null, 'id'))));
+    }
+    return $out;
+}
+
+/**
+ * X03 - the preview reads, it never writes (re-audit 2026120101, N04; Pflichtenheft 7, T21), also on
+ * a deliberately stale index: a row of a path whose JSON does not name the course, and a path whose
+ * row is missing (both written past local_adele). The inverse API leaves the stale hit out, misses
+ * the unindexed path until it is refreshed, and the preview changes no table - no index row, no
+ * group, no membership, nothing of the tool.
+ *
+ * @param scenario $s The scenario.
+ * @return void
+ */
+function scenario_x03(scenario $s): void {
+    global $DB;
+    $z = $s->course('X03 Z');
+    $h = $s->course('X03 H');
+    $other = $s->course('X03 Anderer');
+    $p = $s->path([$z], 'X03 richtig');
+    $stale = $s->path([$other], 'X03 veraltet');
+    $missing = $s->path([$other], 'X03 fehlend');
+    $s->embed($p, $h);
+    $s->embed($missing, $h);
+    $s->learner($p, $h);
+    course_config::set_roles($z, true, false);
+    $s->rule($z, ['mode' => 'per_path', 'groupingmode' => 'none']);
+    // Past local_adele (test data): a stale row, and a path naming Z whose row is not there.
+    $DB->insert_record('local_adele_lp_nodes', (object) ['learningpathid' => $stale, 'courseid' => $z, 'timemodified' => time()]);
+    $DB->set_field('local_adele_learning_paths', 'json', \tool_adeleautogroup_adele_world::json([$z]), ['id' => $missing]);
+    $tables = ['local_adele_lp_nodes', 'local_adele_learning_paths', 'groups', 'groups_members', 'groupings',
+        'groupings_groups', 'tool_adeleautogroup_course', 'tool_adeleautogroup_rule', 'tool_adeleautogroup_target',
+        'tool_adeleautogroup_member', 'tool_adeleautogroup_source', 'tool_adeleautogroup_struct', 'tool_adeleautogroup_run',
+        'tool_adeleautogroup_hold'];
+    $before = fingerprint($tables);
+    $api = \local_adele\enrol_state::get_learningpaths_with_node_course($z);
+    $s->note('API: ' . implode(',', $api));
+    $s->check($api === [$p], 'the API answers the indexed path only: the stale hit is left out, the unindexed path missing');
+    $preview = $s->preview($z);
+    $s->note('preview: ' . json_encode($preview->counts));
+    $after = fingerprint($tables);
+    $changed = array_keys(array_filter($tables, fn($t) => $before[$t] !== $after[$t]));
+    $s->check($changed === [], 'API and preview wrote nothing' . ($changed ? ' (changed: ' . implode(',', $changed) . ')' : ''));
+    $s->check((int) ($preview->counts['added'] ?? 0) === 1, 'the preview still plans the learner of the indexed path');
+    // The maintenance path puts it right.
+    \local_adele\node_index::rebuild();
+    $api = \local_adele\enrol_state::get_learningpaths_with_node_course($z);
+    sort($api);
+    $expected = [$p, $missing];
+    sort($expected);
+    $s->check($api === $expected, 'after the rebuild: the unindexed path is found, the stale row is gone');
+}
+
+/**
+ * U03, first phase - on the previous build (re-audit 2026120101, N02): a course with a rule whose
+ * removal is on (G1) and one whose removal is off (G0), three people in both groups:
+ * A - the tool's own rows; C - marked rows of exactly the second of the installation and of the
+ * record (as a reused itemid of an earlier installation would look); D - removed and added again
+ * by hand (no marker). The ids of the native rows are kept for the comparison after the upgrade.
+ *
+ * @param scenario $s The scenario.
+ * @return void
+ */
+function scenario_u03a(scenario $s): void {
+    global $DB;
+    $z = $s->course('U03 Z');
+    $h = $s->course('U03 H');
+    $lp = $s->path([$z], 'U03 Pfad');
+    $s->embed($lp, $h);
+    $g1 = (int) $s->gen->create_group(['courseid' => $z, 'name' => 'U03 G1 entfernen an'])->id;
+    $g0 = (int) $s->gen->create_group(['courseid' => $z, 'name' => 'U03 G0 entfernen aus'])->id;
+    $people = [];
+    foreach (['a', 'c', 'd'] as $k) {
+        $people[$k] = $s->learner($lp, $h);
+        $s->gen->enrol_user($people[$k], $z, 'student', 'manual');
+    }
+    course_config::set_roles($z, true, false);
+    $s->rule($z, ['groupid' => $g1, 'lpid' => $lp, 'removepolicy' => 1]);
+    $s->rule($z, ['groupid' => $g0, 'lpid' => $lp, 'removepolicy' => 0]);
+    $s->activate($z);
+    $s->cron('aktivierung');
+    foreach ([$g1, $g0] as $g) {
+        groups_remove_member($g, $people['d']);
+        groups_add_member($g, $people['d']);
+    }
+    $s->cron('d-von-hand');
+    // C: test data of the disposable site - the marked row and the record of exactly the second the
+    // tool was installed in (the previous build's own rule accepts it; no proof is possible).
+    $installed = (int) $DB->get_field_sql("SELECT MAX(timemodified) FROM {upgrade_log}
+        WHERE plugin = 'tool_adeleautogroup' AND info = 'Starting plugin installation'");
+    $s->note("installation of the tool started at {$installed}");
+    foreach ([$g1, $g0] as $g) {
+        $DB->set_field('groups_members', 'timeadded', $installed, ['groupid' => $g, 'userid' => $people['c']]);
+        $DB->set_field('tool_adeleautogroup_member', 'timecreated', $installed, ['groupid' => $g, 'userid' => $people['c']]);
+    }
+    $snap = $s->snapshot($z, 'vor-upgrade');
+    $rows = [];
+    foreach ([$g1, $g0] as $g) {
+        foreach ($people as $k => $u) {
+            $core = $s->core_member($snap, $g, $u);
+            $rows["{$g}:{$k}"] = $core[0] ?? null;
+            $s->check($core !== null, "before: {$k} is in group {$g}");
+        }
+        $s->check(($s->ledger($snap, $g, $people['d'])[4] ?? '') === 'foreign', "before: D's own membership in {$g}");
+    }
+    $s->put_state('U03', ['z' => $z, 'lp' => $lp, 'g1' => $g1, 'g0' => $g0, 'people' => $people, 'rows' => $rows,
+        'installed' => $installed]);
+}
+
+/**
+ * U03, second phase - after the upgrade: A's rows are proven and taken over, C's are UNCLEAR
+ * (treated as foreign, named on the course page), D's stay the person's own. When the phases end,
+ * only A's row in the group with removal on goes; every other native row stays exactly as it was.
+ *
+ * @param scenario $s The scenario.
+ * @return void
+ */
+function scenario_u03b(scenario $s): void {
+    global $DB;
+    $st = $s->get_state('U03');
+    $z = (int) $st['z'];
+    $p = $st['people'];
+    foreach (['g1', 'g0'] as $gk) {
+        $g = (int) $st[$gk];
+        $gmid = fn(string $k) => (int) $DB->get_field('tool_adeleautogroup_member', 'gmid', ['groupid' => $g, 'userid' => $p[$k]]);
+        $s->check($gmid('a') === (int) $st['rows']["{$g}:a"], "{$gk}: A proven, the identity of its row is taken over");
+        $s->check($gmid('c') === \tool_adeleautogroup\local\migration::UNCLEAR, "{$gk}: C unclear (same second)");
+        $s->check($gmid('d') === 0, "{$gk}: D without marker, never taken over");
+    }
+    $unclear = $DB->count_records_select(
+        'tool_adeleautogroup_member',
+        'courseid = ? AND gmid = ?',
+        [$z, \tool_adeleautogroup\local\migration::UNCLEAR]
+    );
+    $s->check($unclear === 2, 'the course page names 2 memberships of unclear origin');
+    $s0 = $s->snapshot($z, 'nach-upgrade');
+    foreach (['g1', 'g0'] as $gk) {
+        $g = (int) $st[$gk];
+        $s->check(($s->ledger($s0, $g, $p['c'])[4] ?? '') === 'foreign', "{$gk}: C is foreign right after the upgrade");
+    }
+    actions::perform($z, 'runnow');
+    $s->cron('erster-lauf');
+    $s1 = $s->snapshot($z, 'erster-lauf');
+    foreach (['g1', 'g0'] as $gk) {
+        $g = (int) $st[$gk];
+        $s->check(($s->ledger($s1, $g, $p['c'])[4] ?? '') === 'foreign', "{$gk}: C is treated as foreign");
+        $s->check(($s->ledger($s1, $g, $p['a'])[4] ?? '') === 'managed', "{$gk}: A stays managed");
+    }
+    foreach ($p as $u) {
+        $s->enrolment($s->adele_ue((int) $st['lp'], $z, $u), null);
+    }
+    $s->cron('phasen-enden');
+    $s2 = $s->snapshot($z, 'phasen-enden');
+    foreach (['g1', 'g0'] as $gk) {
+        $g = (int) $st[$gk];
+        foreach ($p as $k => $u) {
+            $core = $s->core_member($s2, $g, $u);
+            if ($gk === 'g1' && $k === 'a') {
+                $s->check($core === null, 'G1 (removal on): the proven own row of A goes');
+            } else {
+                $s->check(
+                    ($core[0] ?? null) === $st['rows']["{$g}:{$k}"],
+                    "{$gk}: {$k}'s native row is exactly as before the upgrade"
+                );
+            }
+        }
+    }
 }

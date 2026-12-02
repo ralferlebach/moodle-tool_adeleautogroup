@@ -1,21 +1,21 @@
 ##############################################################################
-# Release gate (ADELE AutoGroup) - audit 01.12.2026, AG-01/06; re-audit 01.12.2026, P0-01.
+# Release gate (ADELE AutoGroup) - audit 01.12.2026, AG-01/06; re-audit 2026120100 P0-01; re-audit
+# 2026120101 N01.
 #
-# A release is exactly one commit with four pinned plugin commits. This workflow accepts it only
-# if, for exactly that commit,
-#   - the companion pins in .github/adele-pins.env are set (no "latest branch"),
-#   - the version gate holds: version.php requires exactly the pinned companions' versions, and a
-#     release tag names the release in version.php,
-#   - the story gate holds (tools/story_coverage.py: T01-T25 each have existing evidence),
-#   - "Moodle Plugin CI Main", "Playwright (ADELE AutoGroup)" and "Integration (ADELE AutoGroup)"
-#     each have a successful run, and in it EVERY required job (the full PHP x DB matrix, the
-#     browser jobs on both databases, M01-M08/L01/P01/G01, U01/U02, T20 on both databases) has
-#     concluded "success" - a job that was skipped or did not run is a red gate, not a green one -
-#     and in every matrix job the PHPUnit, Behat and story steps actually ran and passed,
-#   - each browser job ran at least 19 tests with none failed or skipped (results.json),
-#   - the integration run used exactly the pinned companion commits (its adele-shas.txt),
-# and then builds the installation archive from git (ZIP root adeleautogroup/), records its
-# SHA-256 and compares it byte for byte with the auditor's AG_release_compare.sh (M09).
+# A release is exactly one commit of this repository with three pinned companion states. The
+# gate (.github/scripts/release-gate.sh, testable locally) accepts it only if
+#   1 the companions are pinned (commit or tree),
+#   2 every path the workflows and CI scripts call is in the commit (tools/tree_check.py),
+#   3 the pins resolve to exactly the versions version.php requires (a tag names the release),
+#   4 the story gate holds,
+#   5 CI, browser and integration of exactly this commit are green job by job - the PHP x DB
+#     matrix with its PHPUnit, Behat and story steps, the browser on both databases, scenarios,
+#     upgrades from both earlier builds and T20 on both databases; skipped or missing is red,
+#   6 every one of these jobs recorded the commits it tested (adele-shas-<job>-<sha>): this tool
+#     commit and the resolved companions everywhere, the previous builds of the upgrades as named,
+#   7 each browser job ran at least 19 tests, none failed, skipped or flaky,
+# then builds the installation archive from git (ZIP root adeleautogroup/), records its SHA-256 and
+# compares it byte for byte with the auditor's AG_release_compare.sh (M09).
 ##############################################################################
 
 name: Release gate (ADELE AutoGroup)
@@ -39,139 +39,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: The four commits are pinned
-        run: |
-          set -a; . .github/adele-pins.env; set +a
-          rc=0
-          for v in LOCAL_ADELE_SHA MOD_ADELE_SHA ENROL_ADELE_SHA; do
-            if [[ ! ${!v} =~ ^[0-9a-f]{40}$ ]]; then echo "::error::$v is not pinned"; rc=1; fi
-          done
-          { echo "### Release ${GITHUB_SHA}"; echo; echo "| component | commit |"; echo "|---|---|";
-            echo "| tool_adeleautogroup | \`$GITHUB_SHA\` |"; echo "| local_adele | \`$LOCAL_ADELE_SHA\` |";
-            echo "| mod_adele | \`$MOD_ADELE_SHA\` |"; echo "| enrol_adele | \`$ENROL_ADELE_SHA\` |"; } >> "$GITHUB_STEP_SUMMARY"
-          exit $rc
-
-      - name: Version gate
+      - name: Gate - pins, tree, versions, stories, runs and jobs, records, browser results
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -a; . .github/adele-pins.env; set +a
-          version=$(grep -oE '\$plugin->version[[:space:]]*=[[:space:]]*[0-9]+' version.php | grep -oE '[0-9]+$')
-          release=$(sed -nE "s/^\\\$plugin->release[[:space:]]*=[[:space:]]*'([^']+)'.*/\\1/p" version.php)
-          echo "tool_adeleautogroup $version ($release)"
-          rc=0
-          # A release tag names the release in version.php (v<release> or v<version>).
-          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$release" && $GITHUB_REF_NAME != "v$version" ]]; then
-            echo "::error::tag $GITHUB_REF_NAME names neither v$release nor v$version"; rc=1
-          fi
-          # Every required companion version is exactly the version of the pinned commit.
-          for c in local mod enrol; do
-            pin="$(echo "$c" | tr a-z A-Z)_ADELE_SHA"
-            [[ ${!pin} =~ ^[0-9a-f]{40}$ ]] || continue
-            need=$(grep -oE "'${c}_adele'[[:space:]]*=>[[:space:]]*[0-9]+" version.php | grep -oE '[0-9]+$')
-            have=$(gh api "repos/$GITHUB_REPOSITORY_OWNER/moodle-${c}_adele/contents/version.php?ref=${!pin}" \
-              -H 'Accept: application/vnd.github.raw' | grep -oE '\$plugin->version[[:space:]]*=[[:space:]]*[0-9]+' | grep -oE '[0-9]+$')
-            echo "${c}_adele: requires $need, pinned commit has $have"
-            [[ "$have" == "$need" ]] || { echo "::error::${c}_adele: version.php requires $need, the pinned commit is $have"; rc=1; }
-          done
-          exit $rc
-
-      - name: Story gate
-        run: python3 -I tools/story_coverage.py .
-
-      - name: CI, browser and integration runs of exactly this commit are green, job by job
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p gate
-          rc=0
-          # The required jobs of each workflow. A job that is missing, skipped, cancelled or red fails
-          # the gate; so does a matrix job whose PHPUnit, Behat or story step did not run and pass.
-          declare -A need
-          need["Moodle Plugin CI Main"]="CI / MOODLE_405_STABLE / PHP 8.2 / pgsql
-          CI / MOODLE_405_STABLE / PHP 8.2 / mariadb
-          CI / MOODLE_405_STABLE / PHP 8.3 / pgsql
-          CI / MOODLE_405_STABLE / PHP 8.3 / mariadb
-          ADELE dependency versions
-          Release artefact contents
-          Coverage
-          Release gate
-          Stale files
-          CI complete"
-          need["Playwright (ADELE AutoGroup)"]="Browser / pgsql
-          Browser / mariadb"
-          need["Integration (ADELE AutoGroup)"]="M01-M08, L01, P01, G01, X01 / pgsql
-          M01-M08, L01, P01, G01, X01 / mariadb
-          U01, U02 upgrade from the previous build / pgsql
-          U01, U02 upgrade from the previous build / mariadb
-          T20 ADELE suites with the tool, T18 full / pgsql
-          T20 ADELE suites with the tool, T18 full / mariadb"
-          for wf in "Moodle Plugin CI Main" "Playwright (ADELE AutoGroup)" "Integration (ADELE AutoGroup)"; do
-            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&per_page=100" \
-              --jq "[.workflow_runs[] | select(.name == \"$wf\" and .status == \"completed\")] | sort_by(.run_started_at) | last | [.id, .conclusion, .html_url] | @tsv")
-            if [[ -z "$run" ]]; then
-              echo "::error::$wf: no completed run for $GITHUB_SHA"; echo "$wf	-	none" >> gate/runs.tsv; rc=1; continue
-            fi
-            echo "$wf	$run" | tee -a gate/runs.tsv
-            [[ $(cut -f2 <<< "$run") == success ]] || { echo "::error::$wf: not successful"; rc=1; }
-            id=$(cut -f1 <<< "$run")
-            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" > "gate/jobs-$id.json"
-            jq -r '.jobs[] | [.name, .conclusion] | @tsv' "gate/jobs-$id.json" | sed "s|^|$wf	|" >> gate/jobs.tsv
-            while IFS= read -r job; do
-              job="$(sed 's/^ *//' <<< "$job")"
-              c=$(jq -r --arg n "$job" '[.jobs[] | select(.name == $n)] | last | .conclusion // "missing"' "gate/jobs-$id.json")
-              [[ "$c" == success ]] || { echo "::error::$wf: job \"$job\" is $c"; rc=1; }
-              if [[ $job == "CI / "* ]]; then
-                for step in "PHPUnit tests" "Behat features" "Story coverage T01-T25 (every story has evidence, every reference exists)"; do
-                  sc=$(jq -r --arg n "$job" --arg s "$step" '[.jobs[] | select(.name == $n)] | last | [.steps[]? | select(.name == $s)] | last | .conclusion // "missing"' "gate/jobs-$id.json")
-                  [[ "$sc" == success ]] || { echo "::error::$wf: \"$job\" step \"$step\" is $sc"; rc=1; }
-                done
-              fi
-            done <<< "${need[$wf]}"
-          done
-          { echo; echo "| workflow | run | conclusion |"; echo "|---|---|---|";
-            awk -F'\t' '{printf "| %s | %s | %s |\n", $1, $2, $3}' gate/runs.tsv;
-            echo; echo "| workflow | job | conclusion |"; echo "|---|---|---|";
-            awk -F'\t' '{printf "| %s | %s | %s |\n", $1, $2, $3}' gate/jobs.tsv; } >> "$GITHUB_STEP_SUMMARY"
-          exit $rc
-
-      - name: Each browser job ran at least 19 tests, none failed or skipped
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          id=$(awk -F'\t' '$1 == "Playwright (ADELE AutoGroup)" {print $2}' gate/runs.tsv)
-          rc=0
-          for db in pgsql mariadb; do
-            art=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?per_page=100" \
-              --jq "[.artifacts[] | select(.name | startswith(\"playwright-report-tool_adeleautogroup-$db-\"))] | last | .name")
-            [[ -n "$art" && "$art" != null ]] || { echo "::error::browser $db: no report artefact"; rc=1; continue; }
-            gh run download "$id" -n "$art" -D "gate/browser-$db"
-            res=$(find "gate/browser-$db" -name results.json | head -1)
-            [[ -n "$res" ]] || { echo "::error::browser $db: no results.json"; rc=1; continue; }
-            read -r ok bad skip flaky < <(jq -r '.stats | "\(.expected) \(.unexpected) \(.skipped) \(.flaky)"' "$res")
-            echo "browser $db: passed=$ok failed=$bad skipped=$skip flaky=$flaky" | tee -a gate/browser.txt
-            (( ok >= 19 && bad == 0 && skip == 0 )) || { echo "::error::browser $db: needs >= 19 passed, 0 failed, 0 skipped"; rc=1; }
-          done
-          cat gate/browser.txt >> "$GITHUB_STEP_SUMMARY"
-          exit $rc
-
-      - name: The integration run used exactly the pinned companions
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -a; . .github/adele-pins.env; set +a
-          id=$(awk -F'\t' '$1 == "Integration (ADELE AutoGroup)" {print $2}' gate/runs.tsv)
-          gh run download "$id" -n "integration-evidence-pgsql-$GITHUB_SHA" -D gate/integration
-          record=$(find gate/integration -name adele-shas.txt | head -1)
-          [[ -n "$record" ]] || { echo "::error::no adele-shas.txt in the integration evidence"; exit 1; }
-          cat "$record"
-          rc=0
-          for c in local mod enrol; do
-            pin="$(echo "$c" | tr a-z A-Z)_ADELE_SHA"
-            used=$(awk -F'\t' -v c="${c}_adele" '$1 == c {print $3}' "$record")
-            [[ "$used" == "${!pin}" ]] || { echo "::error::${c}_adele: integration used $used, pinned ${!pin}"; rc=1; }
-          done
-          exit $rc
+          REF: development
+        run: bash .github/scripts/release-gate.sh
 
       - name: Installation archive from git, SHA-256, byte comparison (M09)
         run: |

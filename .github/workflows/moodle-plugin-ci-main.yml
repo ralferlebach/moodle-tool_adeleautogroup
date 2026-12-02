@@ -159,6 +159,15 @@ jobs:
           path: ${{ github.workspace }}/moodledata/behat_dump
           retention-days: 7
           if-no-files-found: warn
+      - name: Record of the tested commits (release gate)
+        if: always()
+        run: bash plugin/.github/scripts/ci-record.sh "ci-${{ matrix.php }}-${{ matrix.database }}" plugin
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adele-shas-ci-${{ matrix.php }}-${{ matrix.database }}-${{ github.sha }}
+          path: ci-record
+          retention-days: 30
 
   ecosystem-lockstep:
     name: ADELE dependency versions
@@ -304,6 +313,15 @@ jobs:
           php plugin/tools/coverage_gate.php "$report" "$COVERAGE_FLOOR"
         env:
           COVERAGE_FLOOR: '50'
+      - name: Record of the tested commits (release gate)
+        if: always()
+        run: bash plugin/.github/scripts/ci-record.sh "coverage" plugin
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adele-shas-coverage-${{ github.sha }}
+          path: ci-record
+          retention-days: 30
 
   maturity-gate:
     name: Release gate
@@ -370,6 +388,10 @@ jobs:
             exit 1
           fi
           echo "Keine veralteten Dateien gefunden."
+
+      - name: Every path the workflows and CI scripts call is in this commit (tree check)
+        # Re-audit 2026120101, N01: tests/integration/ci/*.sh were called but never committed.
+        run: python3 tools/tree_check.py .
 
   ci-complete:
     name: CI complete

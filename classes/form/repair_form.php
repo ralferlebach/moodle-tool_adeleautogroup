@@ -78,16 +78,9 @@ class repair_form extends \moodleform {
             $errors['confirmrepair'] = get_string('required');
         }
         if ($data['repairmode'] === 'link') {
-            $group = groups_get_group((int) $data['groupid']);
-            if (
-                !$group || (int) $group->courseid !== (int) $target->courseid
-                    || targets::group_taken_by_other_target((int) $target->courseid, (int) $group->id, $target->mapkey)
-                    || (targets::is_existing($target) && $GLOBALS['DB']->record_exists(
-                        'tool_adeleautogroup_target',
-                        ['courseid' => $target->courseid, 'mapkey' => 'g:' . (int) $group->id]
-                    ))
-            ) {
-                $errors['groupid'] = get_string('error_group', 'tool_adeleautogroup');
+            $refusal = targets::link_refusal($target, (int) $data['groupid']);
+            if ($refusal !== null) {
+                $errors['groupid'] = get_string($refusal, 'tool_adeleautogroup', 'g:' . (int) $data['groupid']);
             }
         } else if (trim((string) $data['name']) === '') {
             $errors['name'] = get_string('required');

@@ -63,7 +63,11 @@
     "phpunit:tests/race_test.php::test_manual_add_between_snapshot_and_add",
     "integration:M03",
     "phpunit:tests/race_test.php::test_marker_of_earlier_installation",
-    "phpunit:tests/legacy_test.php::test_migration_of_ownership_and_review_keeps_qualifying"
+    "phpunit:tests/legacy_test.php::test_migration_of_ownership_and_review_keeps_qualifying",
+    "phpunit:tests/legacy_test.php::test_migration_needs_proof_of_origin",
+    "phpunit:tests/legacy_test.php::test_identities_of_the_first_migration_are_checked_again",
+    "integration:U03A",
+    "integration:U03B"
   ],
   "T12": [
     "phpunit:tests/reconciler_test.php::test_new_phase_after_final_unenrolment",
@@ -82,7 +86,11 @@
     "integration:M07",
     "phpunit:tests/race_test.php::test_privacy_deletion_during_run",
     "integration:P01",
-    "phpunit:tests/race_test.php::test_removal_that_does_not_take_is_an_error"
+    "phpunit:tests/race_test.php::test_removal_that_does_not_take_is_an_error",
+    "integration:C01",
+    "integration:C02",
+    "integration:C03",
+    "integration:X02"
   ],
   "T14": [
     "phpunit:tests/automodes_test.php::test_deleted_group_and_rule",
@@ -92,7 +100,8 @@
     "phpunit:tests/config_test.php::test_repair_of_existing_group_rule",
     "phpunit:tests/config_test.php::test_repair_refused_while_grouping_missing",
     "playwright:tests/playwright/repair.spec.js::the group is deleted in Moodle, linked to a replacement",
-    "integration:G01"
+    "integration:G01",
+    "phpunit:tests/config_test.php::test_repair_onto_group_of_rule_without_target"
   ],
   "T15": [
     "phpunit:tests/safety_test.php::test_adele_disabled_blocks_without_mutation",
@@ -123,7 +132,14 @@
     "phpunit:tests/race_test.php::test_privacy_deletion_during_run",
     "integration:P01",
     "integration:U02A",
-    "integration:U02B"
+    "integration:U02B",
+    "phpunit:tests/cleanup_test.php::test_retention_failure_rolls_back",
+    "phpunit:tests/cleanup_test.php::test_user_deletion_in_every_course",
+    "phpunit:tests/cleanup_test.php::test_sweep_removes_records_of_deleted_courses_and_people",
+    "phpunit:tests/cleanup_test.php::test_hold_survives_suspension",
+    "integration:C01",
+    "integration:C02",
+    "integration:C03"
   ],
   "T18": [
     "phpunit:tests/performance_test.php::test_noop_run_budget",
@@ -131,7 +147,8 @@
     "playwright:tests/playwright/audit.spec.js::the preview answers 10 parallel requests",
     "integration:M08",
     "ci:.github/workflows/integration.yml::t20",
-    "integration:X01"
+    "integration:X01",
+    "integration:X02"
   ],
   "T19": [
     "playwright:tests/playwright/accessibility.spec.js::axe: site overview",
@@ -148,7 +165,8 @@
     "phpunit:tests/config_test.php::test_routing_of_a_new_path",
     "behat:tests/behat/course_page.feature::activated from the preview",
     "integration:M01",
-    "behat:tests/behat/course_page.feature::Without a rule the preview offers no activation"
+    "behat:tests/behat/course_page.feature::Without a rule the preview offers no activation",
+    "integration:X03"
   ],
   "T22": [
     "phpunit:tests/safety_test.php::test_stale_revision_and_deactivation",

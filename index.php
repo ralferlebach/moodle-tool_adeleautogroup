@@ -271,6 +271,20 @@ if ($legacy) {
     );
 }
 
+// Marked memberships whose origin could not be proven at an upgrade (re-audit 2026120101, N02).
+$unclear = $DB->count_records_select(
+    'tool_adeleautogroup_member',
+    'courseid = :courseid AND gmid = :unclear AND status <> :ended',
+    ['courseid' => $courseid, 'unclear' => \tool_adeleautogroup\local\migration::UNCLEAR, 'ended' => reconciler::ENDED]
+);
+if ($unclear) {
+    echo html_writer::div(
+        $OUTPUT->notification(get_string('unclear_notice', 'tool_adeleautogroup', $unclear), 'info', false),
+        '',
+        ['data-testid' => 'adeleautogroup-unclear', 'data-count' => $unclear]
+    );
+}
+
 // Exceptions.
 $perpage = 50;
 $excludedcount = $DB->count_records('tool_adeleautogroup_member', ['courseid' => $courseid, 'status' => reconciler::EXCLUDED]);

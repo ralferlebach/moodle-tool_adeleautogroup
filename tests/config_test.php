@@ -215,6 +215,70 @@ final class config_test extends autogroup_testcase {
     }
 
     /**
+     * The replacement is the group of a rule that is saved but has not run yet - no target of its
+     * own (re-audit 2026120101, N05): refused while the rules would then disagree on removal,
+     * accepted when they agree; the two rules then share the group (union of their sources), other
+     * targets and their exceptions stay as they were.
+     *
+     * @covers \tool_adeleautogroup\local\targets::link
+     * @covers \tool_adeleautogroup\local\targets::link_refusal
+     * @return void
+     */
+    public function test_repair_onto_group_of_rule_without_target(): void {
+        global $DB;
+        $z = (int) $this->z->id;
+        $gen = $this->getDataGenerator();
+        $g = $gen->create_group(['courseid' => $z, 'name' => 'Seminar']);
+        $third = $gen->create_group(['courseid' => $z, 'name' => 'Dritte']);
+        $lpb = $this->path([$z], 'B');
+        $this->embed($lpb, (int) $this->h->id);
+        $a = $this->learner($this->lpa, (int) $this->h->id);
+        $b = $this->learner($lpb, (int) $this->h->id);
+        $rulea = $this->rule($z, ['groupid' => $g->id, 'lpid' => $this->lpa]);
+        $this->rule($z, ['groupid' => $third->id, 'lpid' => $this->lpa]);
+        $this->activate($z);
+        $this->run_course($z);
+        groups_remove_member($third->id, $a);
+        $this->assertEquals('excluded', $this->member((int) $third->id, $a)->status);
+
+        // A rule on a new group, saved, never run: no target of its own.
+        $n = $gen->create_group(['courseid' => $z, 'name' => 'Neu']);
+        $ruleb = $this->rule($z, ['groupid' => $n->id, 'lpid' => $lpb, 'removepolicy' => 1]);
+        $this->assertFalse($DB->record_exists('tool_adeleautogroup_target', ['courseid' => $z, 'mapkey' => 'g:' . $n->id]));
+
+        groups_delete_group($g->id);
+        $target = $DB->get_record('tool_adeleautogroup_target', ['courseid' => $z, 'mapkey' => 'g:' . $g->id]);
+        $this->assertEquals(targets::MISSING, $target->status);
+
+        // Removal policies differ: refused, nothing changed.
+        $this->assertEquals('error_policyconflict', targets::link_refusal($target, (int) $n->id));
+        try {
+            targets::link($target, (int) $n->id);
+            $this->fail('A repair onto a group whose rules would disagree must be refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertEquals('error_policyconflict', $e->errorcode);
+        }
+        $this->assertEquals((int) $g->id, (int) $DB->get_field('tool_adeleautogroup_rule', 'groupid', ['id' => $rulea]));
+        $this->assertEquals(targets::MISSING, $DB->get_field('tool_adeleautogroup_target', 'status', ['id' => $target->id]));
+
+        // The rules agree: accepted; both rules share the group, both paths' learners are added.
+        $DB->set_field('tool_adeleautogroup_rule', 'removepolicy', 0, ['id' => $ruleb]);
+        $this->assertNull(targets::link_refusal($target, (int) $n->id));
+        targets::link($target, (int) $n->id);
+        $this->assertEquals((int) $n->id, (int) $DB->get_field('tool_adeleautogroup_rule', 'groupid', ['id' => $rulea]));
+        $this->assertEquals(1, $DB->count_records('tool_adeleautogroup_target', ['courseid' => $z, 'mapkey' => 'g:' . $n->id]));
+        $this->run_course($z);
+        $this->assertEquals([$a, $b], $this->sorted($this->members((int) $n->id)));
+        // The other target and its exception are untouched.
+        $this->assertEquals('excluded', $this->member((int) $third->id, $a)->status);
+        $this->assertFalse(groups_is_member($third->id, $a));
+        // A second repair is refused.
+        $new = $DB->get_record('tool_adeleautogroup_target', ['courseid' => $z, 'mapkey' => 'g:' . $n->id]);
+        $this->expectException(\moodle_exception::class);
+        targets::link($new, (int) $third->id);
+    }
+
+    /**
      * The group of an existing-group rule is deleted: the repair links another group or creates a
      * new one; the rule follows (rules.groupid), the target is the new group's, the activation, the
      * preview and the next run work; a second repair of the repaired target is refused; another
