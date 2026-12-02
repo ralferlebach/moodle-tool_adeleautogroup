@@ -33,7 +33,12 @@ if [[ $db == pgsql ]]; then
     echo "the snapshot account can write" >&2; exit 1
   fi
 else
-  command -v mariadb >/dev/null || sudo apt-get install -y -qq mariadb-client >/dev/null
+  # The runner image's package index can be older than its mirror (404 on install, 02.12.2026):
+  # refresh it first.
+  if ! command -v mariadb >/dev/null; then
+    sudo apt-get update -qq >/dev/null
+    sudo apt-get install -y -qq mariadb-client >/dev/null
+  fi
   mariadb -h 127.0.0.1 -P 3306 -uroot -proot -e \
     "CREATE USER 'ag_audit'@'%' IDENTIFIED BY '$ro'; GRANT SELECT ON moodle.* TO 'ag_audit'@'%';"
   printf '[client]\nhost=127.0.0.1\nport=3306\nuser=ag_audit\npassword=%s\n' "$ro" > "$tmp/ag_ro.cnf"; chmod 600 "$tmp/ag_ro.cnf"

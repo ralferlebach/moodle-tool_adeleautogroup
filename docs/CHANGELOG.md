@@ -6,6 +6,14 @@ Benötigt `local_adele`, `mod_adele`, `enrol_adele` ≥ 2026120200 (local_adele 
 eine Änderung). Upgrade-Schritt 2026120200: `local\migration::to_2026120200()`. Entwurf:
 `docs/architektur.md` Abschnitt 10.
 
+**Nachtrag 02.12.2026 (CI-Fix, ohne Versionssprung)**: Die CI auf `5313f6c` scheiterte in jedem Job,
+der die Begleiter installiert: der Tree-Pin von enrol_adele (`c2784a60`) war mit den Dateimodi des
+lokalen Arbeitsstands berechnet (9 Skripte in `docs/pruefkette` ausführbar); der Push legte sie wie im
+Repository mit 100644 ab (Tree `bd6eba10`, Inhalt sonst gleich). Gepinnt sind jetzt die gepushten
+Commits (SHA und Tree) von local, mod und enrol. Außerdem scheiterten die MariaDB-Jobs, die `site.sh`
+erreichten, an `apt-get install` ohne vorheriges `apt-get update` (404 des Runner-Spiegels); `site.sh`
+aktualisiert den Paketindex jetzt zuerst.
+
 **N01 CI und Release-Gate**: Tree-Pins (`*_ADELE_TREE`) neben Commit-Pins; ist beides gesetzt, muss der
 Commit den Tree haben; `set-pins.sh` schreibt Commit und Tree. Jeder Pflichtjob lädt seinen
 SHA-Satz hoch (`ci-record.sh`, Artefakt `adele-shas-<key>-<sha>`, beim Upgrade mit Vorgängerstand).

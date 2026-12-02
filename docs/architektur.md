@@ -261,6 +261,10 @@ dieselbe Prüfung. Beleg: `config_test::test_repair_onto_group_of_rule_without_t
   (`*_ADELE_TREE`, Git-Tree der ausgelieferten Overlay). Mit Tree-Pin wird der neueste Commit von
   REF/development/main mit genau diesem Tree genommen; ein unvollständiger oder abweichender Push
   hat einen anderen Tree und wird abgelehnt. Sind beide gesetzt, muss der Commit diesen Tree haben.
+  Ein Tree enthält die Dateimodi: ein Upload, der das Ausführungsrecht anders setzt als der lokale
+  Arbeitsstand, ergibt einen anderen Tree (02.12.2026: enrol_adele). Trees einer Lieferung werden
+  deshalb mit `core.fileMode=false` berechnet (Modi wie im Repository, neue Dateien 100644); nach
+  dem Push werden die gepushten Commits gepinnt.
   Kein Absenken von Mindestversionen, kein Rückfall auf bewegliche Branches.
 - `set-pins.sh` schreibt nach dem Push Commit und Tree (aufgelöst über die Tree-Pins).
 - Jeder Pflichtjob lädt einen Satz `adele-shas-<key>-<sha>` hoch (Tool-Commit und -Tree, je Begleiter
