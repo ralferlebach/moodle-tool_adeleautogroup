@@ -1,5 +1,23 @@
 # Changelog – tool_adeleautogroup
 
+## 0.1.0-dev (2026120400), Nachtrag 04.12.2026 – T20 in der Umgebung der ADELE-CI
+
+Ohne Versionssprung (nur CI). Lauf `128014188141` (Integration, Tool `940de33`, ADELE 2026120400 über
+die Tree-Pins aufgelöst): Szenarien und alle Upgrade-Jobs grün; **T20** auf beiden Datenbanken rot.
+local_adele: „OK, but incomplete, skipped, or risky tests! Tests: 529, … Skipped: 12“, mod und enrol
+„OK“. Die zwölf übersprungenen Tests brauchen `local_catquiz` (`catquiz_test` 1,
+`course_completion/conditions/catquiz_test` 3, `uc09_catquiz_completion_test` 8 – `markTestSkipped`,
+wenn die Klasse fehlt). Die CI von local_adele installiert dafür `local_wunderbyte_table` und die
+catquiz-Familie; T20 tat das nicht, und der Schritt verlangt zu Recht ein reines „OK (“.
+
+- Neu `.github/scripts/catquiz-family.sh`: dieselben Repositories und Branches wie
+  `local_adele/.github/workflows/moodle-plugin-ci.yml` (inkl. Submodul-Rückfall), `add-plugin` vor
+  `moodle-plugin-ci install` im T20-Job; die installierten Commits stehen in
+  `extra-plugins.txt` im Nachweis-Artefakt.
+- T20 nennt bei Rot die Zusammenfassung der betroffenen Suite (`::error::`).
+- Lokal war T20 grün, weil die Testseite die catquiz-Familie installiert hat – die Abweichung zur
+  CI-Umgebung habe ich nicht bemerkt.
+
 ## 0.1.0-dev (2026120400) – 04.12.2026, Lockstep mit ADELE 0.8.1 (local_adele #21)
 
 Benötigt `local_adele`, `mod_adele`, `enrol_adele` ≥ 2026120400 (`version.php`,

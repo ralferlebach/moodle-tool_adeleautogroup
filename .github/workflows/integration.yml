@@ -323,6 +323,9 @@ jobs:
           REF: ${{ github.ref_name }}
         run: |
           bash plugin/.github/scripts/adele-companions.sh add-plugin
+          # The environment of local_adele's own CI (wunderbyte_table, catquiz family): without
+          # local_catquiz its suite skips the catquiz tests and is not "OK" (CI 04.12.2026).
+          bash plugin/.github/scripts/catquiz-family.sh add-plugin
           moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
           bash plugin/.github/scripts/adele-companions.sh verify moodle
           mkdir -p evidence; bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment.txt plugin
@@ -337,7 +340,8 @@ jobs:
           rc=0
           for suite in local_adele_testsuite mod_adele_testsuite enrol_adele_testsuite; do
             vendor/bin/phpunit --testsuite "$suite" 2>&1 | tee "../evidence/t20-$suite.log" | tail -3
-            grep -qE '^OK \(' "../evidence/t20-$suite.log" || rc=1
+            # Only a plain "OK (n tests" counts: skipped, incomplete or risky tests are not a pass.
+            grep -qE '^OK \(' "../evidence/t20-$suite.log" || { rc=1; echo "::error::$suite is not OK: $(grep -aE '^(Tests:|OK|FAILURES|ERRORS)' "../evidence/t20-$suite.log" | tail -2 | tr '\n' ' ')"; }
           done
           exit $rc
       - name: T18 at full size (25, 100, 500, 2000 people; 1, 10, 100 paths, hosts, rules)
@@ -359,6 +363,7 @@ jobs:
           path: |
             evidence
             ${{ runner.temp }}/adele-pins/adele-shas.txt
+            ${{ runner.temp }}/adele-pins/extra-plugins.txt
           retention-days: 30
       - name: Record of the tested commits (release gate)
         if: always()
