@@ -54,7 +54,7 @@ jobs:
           POSTGRES_PASSWORD: moodle
           POSTGRES_DB: moodle
         ports: ['5432:5432']
-        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+        options: --health-cmd="pg_isready -U moodle -d moodle" --health-interval=10s --health-timeout=5s --health-retries=5
       mariadb:
         image: mariadb:10.11.10
         env:
@@ -70,6 +70,15 @@ jobs:
           path: plugin
       - name: Pins
         run: grep -E '^[A-Z_]+=' plugin/.github/adele-pins.env >> "$GITHUB_ENV"
+      - name: Preflight - the pinned companions resolve (before the expensive setup)
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          # A wrong or unpushed pin stops here, in seconds, with its own cause - not as a failed
+          # installation or failed tests (re-audit 2026120200, CI-01/CI-03).
+          set -a; . plugin/.github/adele-pins.env; set +a
+          VERSION_PHP=plugin/version.php PIN_DIR="$RUNNER_TEMP/adele-pins" bash plugin/.github/scripts/adele-companions.sh check
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ env.PIN_PHP_VERSION }}
@@ -87,7 +96,13 @@ jobs:
           VERSION_PHP=plugin/version.php bash plugin/.github/scripts/adele-companions.sh copy moodle
           VERSION_PHP=plugin/version.php bash plugin/.github/scripts/adele-companions.sh verify moodle
       - name: Install the site and the read-only snapshot account
+        id: install
         run: bash plugin/tests/integration/ci/site.sh "${{ matrix.database }}" moodle
+      - name: Setup failed - no test step ran
+        if: ${{ !cancelled() && steps.install.outcome != 'success' }}
+        run: |
+          echo "::error::The setup (installation of Moodle, the plugin and its pinned companions) failed - see that step. No test step below ran; they are shown as skipped, not as failed tests. The release gate treats skipped required steps as red."
+          exit 1
       - name: Log the tested environment
         run: bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment.txt plugin
       - name: Scenarios M01-M08, L01, P01, G01, X01, C01-C03, X02, X03
@@ -152,7 +167,7 @@ jobs:
           POSTGRES_PASSWORD: moodle
           POSTGRES_DB: moodle
         ports: ['5432:5432']
-        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+        options: --health-cmd="pg_isready -U moodle -d moodle" --health-interval=10s --health-timeout=5s --health-retries=5
       mariadb:
         image: mariadb:10.11.10
         env:
@@ -169,6 +184,15 @@ jobs:
           fetch-depth: 0
       - name: Pins
         run: grep -E '^[A-Z_]+=' plugin/.github/adele-pins.env >> "$GITHUB_ENV"
+      - name: Preflight - the pinned companions resolve (before the expensive setup)
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          # A wrong or unpushed pin stops here, in seconds, with its own cause - not as a failed
+          # installation or failed tests (re-audit 2026120200, CI-01/CI-03).
+          set -a; . plugin/.github/adele-pins.env; set +a
+          VERSION_PHP=plugin/version.php PIN_DIR="$RUNNER_TEMP/adele-pins" bash plugin/.github/scripts/adele-companions.sh check
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ env.PIN_PHP_VERSION }}
@@ -195,7 +219,13 @@ jobs:
           PIN_DIR="$RUNNER_TEMP/previous-pins" VERSION_PHP="$RUNNER_TEMP/previous-version.php" \
             bash plugin/.github/scripts/adele-companions.sh verify moodle
       - name: Install the site on the previous build
+        id: install
         run: bash plugin/tests/integration/ci/site.sh "${{ matrix.database }}" moodle
+      - name: Setup failed - no test step ran
+        if: ${{ !cancelled() && steps.install.outcome != 'success' }}
+        run: |
+          echo "::error::The setup (installation of Moodle, the plugin and its pinned companions) failed - see that step. No test step below ran; they are shown as skipped, not as failed tests. The release gate treats skipped required steps as red."
+          exit 1
       - name: U01-U03, first phase (previous build)
         run: |
           . "$RUNNER_TEMP/snapshot.env"
@@ -247,7 +277,7 @@ jobs:
           POSTGRES_USER: 'postgres'
           POSTGRES_HOST_AUTH_METHOD: 'trust'
         ports: ['5432:5432']
-        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=5
+        options: --health-cmd="pg_isready -U postgres -d postgres" --health-interval=10s --health-timeout=5s --health-retries=5
       mariadb:
         image: mariadb:10.11.10
         env:
@@ -263,6 +293,15 @@ jobs:
           path: plugin
       - name: Pins
         run: grep -E '^[A-Z_]+=' plugin/.github/adele-pins.env >> "$GITHUB_ENV"
+      - name: Preflight - the pinned companions resolve (before the expensive setup)
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          # A wrong or unpushed pin stops here, in seconds, with its own cause - not as a failed
+          # installation or failed tests (re-audit 2026120200, CI-01/CI-03).
+          set -a; . plugin/.github/adele-pins.env; set +a
+          VERSION_PHP=plugin/version.php PIN_DIR="$RUNNER_TEMP/adele-pins" bash plugin/.github/scripts/adele-companions.sh check
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ env.PIN_PHP_VERSION }}
@@ -276,6 +315,7 @@ jobs:
           echo $(cd ci/vendor/bin; pwd) >> $GITHUB_PATH
           sudo locale-gen en_AU.UTF-8
       - name: Install with the pinned companions
+        id: install
         env:
           DB: ${{ matrix.database }}
           MOODLE_BRANCH: ${{ env.PIN_MOODLE_BRANCH }}
@@ -286,6 +326,11 @@ jobs:
           moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
           bash plugin/.github/scripts/adele-companions.sh verify moodle
           mkdir -p evidence; bash plugin/.github/scripts/ci-environment.sh moodle evidence/00-ci-environment.txt plugin
+      - name: Setup failed - no test step ran
+        if: ${{ !cancelled() && steps.install.outcome != 'success' }}
+        run: |
+          echo "::error::The setup (installation of Moodle, the plugin and its pinned companions) failed - see that step. No test step below ran; they are shown as skipped, not as failed tests. The release gate treats skipped required steps as red."
+          exit 1
       - name: T20 - local_adele, mod_adele, enrol_adele with the tool installed (no course active)
         run: |
           cd moodle
@@ -296,13 +341,15 @@ jobs:
           done
           exit $rc
       - name: T18 at full size (25, 100, 500, 2000 people; 1, 10, 100 paths, hosts, rules)
-        if: always()
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
           ADELEAUTOGROUP_PERF_FULL: '1'
           ADELEAUTOGROUP_PERF_REPORT: ${{ github.workspace }}/evidence/t18-${{ matrix.database }}.txt
         run: |
           cd moodle
           vendor/bin/phpunit --testsuite tool_adeleautogroup_testsuite --filter performance_test 2>&1 | tee ../evidence/t18-phpunit.log | tail -3
+          # The run times as a trend in every run's summary (no fixed limit).
+          { echo "### T18 at full size (${{ matrix.database }})"; echo; echo '```'; cat "$ADELEAUTOGROUP_PERF_REPORT" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           grep -qE '^OK \(' ../evidence/t18-phpunit.log
       - name: Upload evidence
         if: always()

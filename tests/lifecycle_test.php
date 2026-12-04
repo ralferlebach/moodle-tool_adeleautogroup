@@ -51,14 +51,8 @@ final class lifecycle_test extends autogroup_testcase {
      */
     protected function setUp(): void {
         parent::setUp();
-        $gen = $this->getDataGenerator();
-        $this->z = $gen->create_course();
-        $this->h = $gen->create_course();
-        $this->lp = $this->path([(int) $this->z->id]);
-        $this->embed($this->lp, (int) $this->h->id);
-        $this->group = $gen->create_group(['courseid' => $this->z->id]);
-        $this->activate((int) $this->z->id);
-        $this->rule((int) $this->z->id, ['groupid' => $this->group->id, 'lpid' => $this->lp]);
+        $world = $this->one_course_world([]);
+        [$this->z, $this->h, $this->lp, $this->group] = [$world->z, $world->h, $world->lp, $world->group];
     }
 
     /**

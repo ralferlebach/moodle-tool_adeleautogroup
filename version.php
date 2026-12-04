@@ -25,7 +25,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'tool_adeleautogroup';
-$plugin->version   = 2026120200;
+$plugin->version   = 2026120400;
 $plugin->requires  = 2024100700; // Moodle 4.5.
 // Moodle 4.5 only (D08): 5.x follows once all three ADELE plugins are released for it, each
 // concrete version with its own CI matrix - no supported flag for an untested version.
@@ -37,7 +37,7 @@ $plugin->release   = '0.1.0-dev';
 // classes/local/adele_adapter.php): ADELE 0.8.0, build 2026120101 (inverse read API, local_adele #20). The ADELE
 // plugins do not depend on this tool - it is optional, there is no dependency back.
 $plugin->dependencies = [
-    'enrol_adele' => 2026120200,
-    'local_adele' => 2026120200,
-    'mod_adele' => 2026120200,
+    'enrol_adele' => 2026120400,
+    'local_adele' => 2026120400,
+    'mod_adele' => 2026120400,
 ];

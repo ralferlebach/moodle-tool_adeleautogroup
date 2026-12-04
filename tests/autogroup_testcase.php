@@ -185,6 +185,26 @@ abstract class autogroup_testcase extends \advanced_testcase {
     }
 
     /**
+     * The small world several test classes share: target course Z as the node course of a path
+     * embedded in host H, a group of Z, Z active, one existing-group rule for the group.
+     *
+     * @param array $rule Further fields of the rule (e.g. removepolicy).
+     * @return \stdClass z, h (courses), lp (path id), group
+     */
+    protected function one_course_world(array $rule = []): \stdClass {
+        $gen = $this->getDataGenerator();
+        $world = new \stdClass();
+        $world->z = $gen->create_course();
+        $world->h = $gen->create_course();
+        $world->lp = $this->path([(int) $world->z->id]);
+        $this->embed($world->lp, (int) $world->h->id);
+        $world->group = $gen->create_group(['courseid' => $world->z->id]);
+        $this->activate((int) $world->z->id);
+        $this->rule((int) $world->z->id, ['groupid' => $world->group->id, 'lpid' => $world->lp] + $rule);
+        return $world;
+    }
+
+    /**
      * Reconcile a course now.
      *
      * @param int $courseid The course.

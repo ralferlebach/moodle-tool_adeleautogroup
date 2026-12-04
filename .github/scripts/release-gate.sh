@@ -14,10 +14,17 @@
 #  6 records    every required job uploaded adele-shas-<job>-<sha>: tool = this commit, every
 #               companion = the resolved commit (and tree); the previous builds of the upgrade jobs
 #               are shown separately and must be the ones integration.yml names
+#  6b counts    what ran, from each job's record (ci-record.sh, <key>.counts): PHPUnit of the tool
+#               >= $MIN_PHPUNIT tests OK and Behat >= $MIN_BEHAT scenarios all passed in every PHP x DB
+#               job, PHPUnit in coverage, every scenario integration.yml names (scenarios, both
+#               upgrade phases) with checks and 0 failed, T20 (three suites) and T18 OK - a required
+#               case that did not run is never accepted
 #  7 browser    per database at least $MIN_BROWSER passed, none failed, skipped or flaky
 set -uo pipefail
 : "${GITHUB_SHA:?}" "${GITHUB_REPOSITORY:?}"
 MIN_BROWSER=${MIN_BROWSER:-19}
+MIN_PHPUNIT=${MIN_PHPUNIT:-94}
+MIN_BEHAT=${MIN_BEHAT:-4}
 mkdir -p gate
 rc=0
 red() { echo "::error::$*"; echo "RED $*" >> gate/gate.txt; rc=1; }
@@ -138,6 +145,43 @@ PY
     fi
   fi
 done
+
+# 6b what actually ran (counts in the records)
+named_scenarios() {  # the IDs integration.yml passes to run.sh in a job
+  python3 - "$1" <<'PY'
+import re, sys, yaml
+d = yaml.safe_load(open('.github/workflows/integration.yml'))
+ids = []
+for st in d['jobs'][sys.argv[1]]['steps']:
+    run = str(st.get('run', ''))
+    if 'tests/integration/run.sh' in run:
+        tail = run.split('run.sh', 1)[1].replace('\\\n', ' ')
+        ids += re.findall(r'\b[A-Z][0-9]{2}[A-Z]?\b', tail)
+print(' '.join(ids))
+PY
+}
+need() {  # key kind name min - one line of <key>.counts: kind name >= min and ok
+  local f="gate/records/$1/$1.counts" got
+  if [[ ! -f $f ]]; then red "counts $1: no $1.counts in the record (nothing proves the tests ran)"; return; fi
+  got=$(awk -F'\t' -v k="$2" -v n="$3" '$1 == k && $2 == n {print $3 "\t" $4}' "$f" | tail -1)
+  if [[ -z $got ]]; then red "counts $1: $2 $3 did not run"
+  elif [[ $(cut -f2 <<< "$got") != ok || $(cut -f1 <<< "$got") -lt $4 ]]; then
+    red "counts $1: $2 $3 = $(cut -f1 <<< "$got") ($(cut -f2 <<< "$got")), needs >= $4 and ok"
+  else echo "ok  counts $1: $2 $3 $(cut -f1 <<< "$got")" >> gate/gate.txt; fi
+}
+for key in $records; do
+  [[ -d "gate/records/$key" ]] || continue  # already red in 6
+  case $key in
+    ci-*) need "$key" phpunit phpunit "$MIN_PHPUNIT"; need "$key" behat scenarios "$MIN_BEHAT" ;;
+    coverage) need "$key" phpunit phpunit "$MIN_PHPUNIT" ;;
+    scenarios-*) for id in $(named_scenarios scenarios); do need "$key" scenario "$id" 1; done ;;
+    upgrade-*) for id in $(named_scenarios upgrade); do need "$key" scenario "$id" 1; done ;;
+    t20-*) for suite in local_adele_testsuite mod_adele_testsuite enrol_adele_testsuite; do
+             need "$key" phpunit "t20-$suite" 1; done
+           need "$key" phpunit t18-phpunit 1 ;;
+  esac
+done
+grep -q '^RED counts' gate/gate.txt || green "counts: every required case ran (PHPUnit, Behat, scenarios, T20, T18)"
 
 # 7 browser results per database
 for db in pgsql mariadb; do

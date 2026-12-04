@@ -1,5 +1,26 @@
 # Changelog – tool_adeleautogroup
 
+## 0.1.0-dev (2026120400) – 04.12.2026, Lockstep mit ADELE 0.8.1 (local_adele #21)
+
+Benötigt `local_adele`, `mod_adele`, `enrol_adele` ≥ 2026120400 (`version.php`,
+`adele_adapter::MIN_VERSION`). ADELE 0.8.1 ist das Sicherheitsrelease zu local_adele #21
+(`mod/adele:readinstance` ohne RISK_XSS; HTML der Lernansicht gereinigt); am Tool ändert sich dafür
+kein Code. Kein Upgrade-Schritt.
+
+- Pins (`.github/adele-pins.env`): die Trees der Überlagerungen 2026120400, ohne Commit (vor dem Push
+  unbekannt). Die CI nimmt den neuesten Commit von `development`/`main` mit genau diesem Tree.
+- Enthält die Nachträge vom 02.12.2026 (CI-Fix und CI-01 bis CI-03, unten), die noch nicht auf
+  GitHub stehen: die Läufe vom 04.12.2026 (`logs_126713094731`, `logs_1267130946391`) sind von
+  `0285cee` (erster CI-Fix) und zeigen die dort behobenen Fehler (`ci-environment.sh` ohne
+  Hauptseite, PHPCPD) – und einen weiteren:
+- `legacy_test::test_migration_needs_proof_of_origin` war im Job PHP 8.2 / PostgreSQL rot („A: proven,
+  taken over“, -1 statt der Zeilen-ID), in den drei anderen grün. Ursache im Test (mit einer Probe
+  belegt): `migration::proof()` nimmt die jüngste Zeile „Starting plugin installation“; die Testseite
+  hat ihre eigene aus der PHPUnit-Initialisierung. Lief der Test weniger als 50 s nach der Installation
+  des Tools dort, galt deren Zeit statt der im Test gesetzten. Der Test legt die Installationszeit
+  jetzt allein fest (`installation_started()`, auch in
+  `test_identities_of_the_first_migration_are_checked_again`). Code unverändert.
+
 ## 0.1.0-dev (2026120200) – 02.12.2026, Nacharbeit zum Re-Audit 2026120101
 
 Benötigt `local_adele`, `mod_adele`, `enrol_adele` ≥ 2026120200 (local_adele #20: Pfad und Index als
@@ -13,6 +34,25 @@ Repository mit 100644 ab (Tree `bd6eba10`, Inhalt sonst gleich). Gepinnt sind je
 Commits (SHA und Tree) von local, mod und enrol. Außerdem scheiterten die MariaDB-Jobs, die `site.sh`
 erreichten, an `apt-get install` ohne vorheriges `apt-get update` (404 des Runner-Spiegels); `site.sh`
 aktualisiert den Paketindex jetzt zuerst.
+
+**Nachtrag 2, 02.12.2026 (Re-Audit 2026120200, CI-01 bis CI-03; ohne Versionssprung)**:
+- CI-01: Liefer-Tree gegen GitHub nach Pfad, Blob und Modus verglichen: enrol_adele unterscheidet sich
+  nur in den Modi von neun Skripten (Inhalt gleich), local und mod gleich. Die gepushten Commits sind
+  gepinnt (SHA und Tree, `set-pins.sh` gegen GitHub schreibt dieselben Werte). Neuer Schritt
+  „Preflight - the pinned companions resolve“ direkt nach dem Checkout in jedem Job, der die
+  Begleiter installiert: ein falscher Pin bricht in Sekunden mit seiner eigenen Ursache ab.
+- CI-02: `site.sh` stellt den Datenbank-Client vor der Installation bereit (Paketindex aktualisieren,
+  bis zu drei Versuche, Ausgabe nicht unterdrückt, Client-Version im Log), sonst klarer Abbruch.
+- CI-03: Testschritte laufen nur nach erfolgreicher Einrichtung (`steps.install.outcome`); ein
+  Einrichtungsfehler wird von einem eigenen Schritt „Setup failed - no test step ran“ gemeldet, die
+  Testschritte erscheinen als übersprungen (das Release-Gate wertet sie rot). T18 nur nach
+  erfolgreicher Installation (T20 darf unabhängig fehlschlagen); T18-Zeiten in der Job-Zusammenfassung.
+  `ci-environment.sh` braucht keine Hauptseite mehr (moodle-plugin-ci richtet nur Testseiten ein;
+  `get_config()` ohne Tabellen beendete den Job vor jedem Test). `ci-record.sh` hält fest, was lief
+  (`<key>.counts`: PHPUnit, Behat, jedes Szenario beider Upgrade-Phasen, T20, T18); das Release-Gate
+  verlangt jeden Pflichtfall. PostgreSQL-Healthchecks mit dem konfigurierten Benutzer.
+- PHPCPD meldete die doppelte Testwelt in `lifecycle_test`/`race_test`: gemeinsamer Helfer
+  `autogroup_testcase::one_course_world()`.
 
 **N01 CI und Release-Gate**: Tree-Pins (`*_ADELE_TREE`) neben Commit-Pins; ist beides gesetzt, muss der
 Commit den Tree haben; `set-pins.sh` schreibt Commit und Tree. Jeder Pflichtjob lädt seinen

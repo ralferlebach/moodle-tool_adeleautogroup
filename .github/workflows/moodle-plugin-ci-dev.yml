@@ -141,7 +141,7 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: 'trust'
         ports:
           - 5432:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 3
+        options: --health-cmd "pg_isready -U postgres -d postgres" --health-interval 10s --health-timeout 5s --health-retries 3
     steps:
       - uses: actions/checkout@v4
         with:
@@ -166,6 +166,7 @@ jobs:
           echo $(cd ci/vendor/bin; pwd) >> $GITHUB_PATH
           sudo locale-gen en_AU.UTF-8
       - name: Install Moodle, dependencies and plugin (no test init)
+        id: install
         run: |
           # ADELE companions: the first of same-named branch, development, main that reaches the
           # versions version.php requires (plugin/.github/scripts/adele-companions.sh).
@@ -178,14 +179,19 @@ jobs:
         env:
           DB: pgsql
           MOODLE_BRANCH: MOODLE_405_STABLE
+      - name: Setup failed - no test step ran
+        if: ${{ !cancelled() && steps.install.outcome != 'success' }}
+        run: |
+          echo "::error::The setup (installation of Moodle, the plugin and its pinned companions) failed - see that step. No test step below ran; they are shown as skipped, not as failed tests. The release gate treats skipped required steps as red."
+          exit 1
       - name: Moodle PHPDoc Checker
-        if: ${{ always() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: set -o pipefail; moodle-plugin-ci phpdoc --max-warnings 0 2>&1 | tee ci-logs/phpdoc.log
       - name: Check upgrade savepoints
-        if: ${{ always() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: set -o pipefail; moodle-plugin-ci savepoints 2>&1 | tee ci-logs/savepoints.log
       - name: Validating
-        if: ${{ always() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: set -o pipefail; moodle-plugin-ci validate 2>&1 | tee ci-logs/validate.log
       - name: Collect error summary
         if: ${{ always() }}
@@ -213,7 +219,7 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: 'trust'
         ports:
           - 5432:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 3
+        options: --health-cmd "pg_isready -U postgres -d postgres" --health-interval 10s --health-timeout 5s --health-retries 3
       mariadb:
         image: mariadb:10.11.10
         env:
@@ -252,6 +258,7 @@ jobs:
           echo $(cd ci/vendor/bin; pwd) >> $GITHUB_PATH
           sudo locale-gen en_AU.UTF-8
       - name: Install Moodle, dependencies and plugin
+        id: install
         run: |
           # ADELE companions: the first of same-named branch, development, main that reaches the
           # versions version.php requires (plugin/.github/scripts/adele-companions.sh).
@@ -265,8 +272,13 @@ jobs:
         env:
           DB: ${{ matrix.database }}
           MOODLE_BRANCH: ${{ matrix.moodle }}
+      - name: Setup failed - no test step ran
+        if: ${{ !cancelled() && steps.install.outcome != 'success' }}
+        run: |
+          echo "::error::The setup (installation of Moodle, the plugin and its pinned companions) failed - see that step. No test step below ran; they are shown as skipped, not as failed tests. The release gate treats skipped required steps as red."
+          exit 1
       - name: PHPUnit tests
-        if: ${{ always() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: set -o pipefail; moodle-plugin-ci phpunit --fail-on-warning --testdox 2>&1 | tee ci-logs/phpunit.log
       - name: Collect error summary
         if: ${{ always() }}
@@ -319,6 +331,7 @@ jobs:
           echo $(cd ci/vendor/bin; pwd) >> $GITHUB_PATH
           sudo locale-gen en_AU.UTF-8
       - name: Install Moodle, dependencies and plugin
+        id: install
         run: |
           # ADELE companions: the first of same-named branch, development, main that reaches the
           # versions version.php requires (plugin/.github/scripts/adele-companions.sh).
@@ -332,9 +345,14 @@ jobs:
         env:
           DB: mariadb
           MOODLE_BRANCH: MOODLE_405_STABLE
+      - name: Setup failed - no test step ran
+        if: ${{ !cancelled() && steps.install.outcome != 'success' }}
+        run: |
+          echo "::error::The setup (installation of Moodle, the plugin and its pinned companions) failed - see that step. No test step below ran; they are shown as skipped, not as failed tests. The release gate treats skipped required steps as red."
+          exit 1
       - name: Behat features
         id: behat
-        if: ${{ always() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: set -o pipefail; moodle-plugin-ci behat --profile chrome --tags "@tool_adeleautogroup&&~@broken" --dump 2>&1 | tee ci-logs/behat.log
       - name: Collect error summary and Behat dumps
         if: ${{ always() }}

@@ -80,6 +80,15 @@ Userpfad, `enrol_adele\local\reconciler::reconcile_user()`).
 | N04 veraltete Treffer, fehlende Zeilen, Vorschau ohne Schreiben | X03, local `issue20_inverse_node_course_api_test` (`test_read_api_never_writes`, `test_write_is_atomic`, `test_rebuild_reads_the_json_stored_now`) |
 | N05 Reparatur auf Gruppe einer Regel ohne Ziel | `config_test::test_repair_onto_group_of_rule_without_target` |
 
+## Re-Audit 2026120200 – CI-01 bis CI-03
+
+| Anforderung | Automatisiert in / Nachweis |
+|---|---|
+| CI-01 Pins = gepushter Stand, fail-closed | Schritt „Preflight - the pinned companions resolve“ in jedem Job mit Begleitern; Release-Gate Schritte 1, 3, 6; Gate-Gegenprobe 02b |
+| CI-02 Datenbank-Client vor der Installation, Retry, klarer Abbruch | `tests/integration/ci/site.sh` (`client()`); Logikprobe mit Stellvertretern (vorhanden / zwei transiente Fehler / dauerhafter Fehler) |
+| CI-03 Tests nur nach erfolgreicher Einrichtung, Einrichtungsfehler als solcher gemeldet | `steps.install.outcome` in allen Workflows, Schritt „Setup failed - no test step ran“; nachgespielter Negativfall (falscher enrol-Pin): Ursache im Preflight, Testschritte übersprungen, Satz ohne Zählung |
+| CI-03 ein nicht ausgeführter Pflichtfall wird nie abgenommen | `ci-record.sh` (`<key>.counts`), Release-Gate Schritt 6b; Gate-Gegenproben 09a–09e (PHPUnit nicht gelaufen, Szenario fehlt, Behat-Fehler, T18 nicht gelaufen, Satz ohne Zählung) – zusammen 20/20 |
+
 ## Gegenproben
 
 42 absichtlich falsche Varianten (Nachweis `mutationen/`, Stand 2026120200); jede macht die genannten Tests rot.

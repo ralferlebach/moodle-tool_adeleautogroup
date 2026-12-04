@@ -57,14 +57,8 @@ final class race_test extends autogroup_testcase {
         // The rollbacks under test need real transactions: no reset of the test by a rollback of
         // an outer transaction (it would turn every rollback here into a nested, deferred one).
         $this->preventResetByRollback();
-        $gen = $this->getDataGenerator();
-        $this->z = $gen->create_course();
-        $this->h = $gen->create_course();
-        $this->lp = $this->path([(int) $this->z->id]);
-        $this->embed($this->lp, (int) $this->h->id);
-        $this->group = $gen->create_group(['courseid' => $this->z->id]);
-        $this->activate((int) $this->z->id);
-        $this->rule((int) $this->z->id, ['groupid' => $this->group->id, 'lpid' => $this->lp, 'removepolicy' => 1]);
+        $world = $this->one_course_world(['removepolicy' => 1]);
+        [$this->z, $this->h, $this->lp, $this->group] = [$world->z, $world->h, $world->lp, $world->group];
     }
 
     /**

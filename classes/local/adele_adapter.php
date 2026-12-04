@@ -46,8 +46,8 @@ use local_adele\enrol_state;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class adele_adapter {
-    /** @var int The ADELE build whose read API this adapter is written against (local_adele #20). */
-    const MIN_VERSION = 2026120200;
+    /** @var int The ADELE build this adapter is released with (lockstep, local_adele #21; read API of local_adele #20). */
+    const MIN_VERSION = 2026120400;
 
     /** @var int How many ids go into one IN (...) list. */
     const CHUNK = 1000;

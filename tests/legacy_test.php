@@ -166,9 +166,7 @@ final class legacy_test extends autogroup_testcase {
         // As before 2026120101: no identity stored. The installation started at $t; C's marked row
         // and C's record are of exactly that second (an earlier installation's row, reused itemid).
         $t = time() - 100;
-        $DB->insert_record('upgrade_log', (object) ['type' => 0, 'plugin' => 'tool_adeleautogroup', 'version' => '',
-            'targetversion' => '', 'info' => 'Starting plugin installation', 'details' => null, 'backtrace' => null,
-            'userid' => 0, 'timemodified' => $t]);
+        $this->installation_started($t);
         $DB->set_field('tool_adeleautogroup_member', 'gmid', 0, ['groupid' => $group->id]);
         // A: the tool's own row, added in the same second as its record, after the installation
         // started (proven by the installation time, not by the record).
@@ -222,12 +220,10 @@ final class legacy_test extends autogroup_testcase {
         $this->rule((int) $z->id, ['groupid' => $group->id, 'lpid' => $lp]);
         $this->run_course((int) $z->id);
         $t = time() - 100;
-        $log = ['type' => 0, 'plugin' => 'tool_adeleautogroup', 'targetversion' => '', 'details' => null,
-            'backtrace' => null, 'userid' => 0];
-        $DB->insert_record('upgrade_log', (object) ($log + ['version' => '', 'info' => 'Starting plugin installation',
-            'timemodified' => $t]));
-        $DB->insert_record('upgrade_log', (object) ($log + ['version' => '2026120101', 'info' => 'Upgrade savepoint reached',
-            'timemodified' => time()]));
+        $this->installation_started($t);
+        $DB->insert_record('upgrade_log', (object) ['type' => 0, 'plugin' => 'tool_adeleautogroup', 'targetversion' => '',
+            'details' => null, 'backtrace' => null, 'userid' => 0, 'version' => '2026120101',
+            'info' => 'Upgrade savepoint reached', 'timemodified' => time()]);
         // C: the first version took over a row of exactly the installation second.
         $mc = $this->member((int) $group->id, $c);
         $DB->set_field('tool_adeleautogroup_member', 'timecreated', $t, ['id' => $mc->id]);
@@ -243,5 +239,23 @@ final class legacy_test extends autogroup_testcase {
         $this->assertEquals(migration::UNCLEAR, (int) $this->member((int) $group->id, $c)->gmid, 'C: unclear now');
         $this->assertEquals(reconciler::FOREIGN, $this->member((int) $group->id, $c)->status, 'C: foreign from the upgrade on');
         $this->assertEquals($before[$e], $this->member((int) $group->id, $e)->gmid, 'E: added after the step');
+    }
+
+    /**
+     * The installation of the tool started at $time - and at no other time. The test site has its
+     * own installation row from the PHPUnit initialisation, and migration::proof() takes the
+     * newest: run less than 50 s after the tool was installed there, a test judged its rows
+     * against that row instead of $time (shown with a probe on 04.12.2026; the CI job PHP 8.2
+     * pgsql of 02.12.2026 failed with exactly this assertion, 13 s after its initialisation).
+     *
+     * @param int $time
+     * @return void
+     */
+    private function installation_started(int $time): void {
+        global $DB;
+        $DB->delete_records('upgrade_log', ['plugin' => 'tool_adeleautogroup', 'info' => 'Starting plugin installation']);
+        $DB->insert_record('upgrade_log', (object) ['type' => 0, 'plugin' => 'tool_adeleautogroup', 'version' => '',
+            'targetversion' => '', 'info' => 'Starting plugin installation', 'details' => null, 'backtrace' => null,
+            'userid' => 0, 'timemodified' => $time]);
     }
 }

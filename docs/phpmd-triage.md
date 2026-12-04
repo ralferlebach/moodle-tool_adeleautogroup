@@ -7,16 +7,17 @@ Neu gegenüber 2026120101: die Abläufe der Nacharbeit (`expired_holds` unter Lo
 `hold_and_forget`, Sweep mit Waisen-Bereinigung). Keiner ist ein Fehler im Sinne eines falschen
 Verhaltens; die Entscheidung steht je Hinweis in der Tabelle.
 
-Behoben nach diesem Lauf: unbenutzte globale Variable `$DB` in `scenario_c03()` (nicht mehr
-aufgeführt).
+Behoben: unbenutzte globale Variable `$DB` in `scenario_c03()` (nicht mehr aufgeführt). Zeilennummern
+der Testdateien nach dem Lauf vom 02.12.2026 (Nachtrag 2: gemeinsamer Testhelfer) aktualisiert;
+PHPCPD seitdem 0 Funde.
 
 | Entscheidung | Anzahl |
 |---|---:|
 | belassen | 27 |
 | belassen (begründet) | 34 |
 
-**PHPCPD** (1 Fund, 8 Zeilen, 0,06 %): gleicher `setUp()`-Anfang in `lifecycle_test` und
-`race_test`. Belassen: zwei Testklassen mit derselben kleinen Welt.
+**PHPCPD**: 0 Funde. Der frühere Fund (gleicher `setUp()`-Anfang in `lifecycle_test` und `race_test`)
+ließ in der CI den Schritt rot erscheinen; behoben durch `autogroup_testcase::one_course_world()`.
 
 ## Einzelne Hinweise
 
@@ -66,8 +67,8 @@ aufgeführt).
 | `tests/autogroup_testcase.php` | 37 | The class autogroup_testcase has 16 children. Consider to rebalance this class hierarchy to keep number of children under 15. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
 | `tests/autogroup_testcase.php` | 166 | The method activate has a boolean flag argument $target, which is a certain sign of a Single Responsibility Principle violation. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
 | `tests/autogroup_testcase.php` | 166 | The method activate has a boolean flag argument $host, which is a certain sign of a Single Responsibility Principle violation. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
-| `tests/autogroup_testcase.php` | 194 | The method run_course has a boolean flag argument $apply, which is a certain sign of a Single Responsibility Principle violation. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
-| `tests/autogroup_testcase.php` | 309 | Avoid using tool_adeleautogroup\count() function in do loops. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
+| `tests/autogroup_testcase.php` | 214 | The method run_course has a boolean flag argument $apply, which is a certain sign of a Single Responsibility Principle violation. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
+| `tests/autogroup_testcase.php` | 329 | Avoid using tool_adeleautogroup\count() function in do loops. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
 | `tests/config_test.php` | 173 | Avoid using tool_adeleautogroup\count() function in for loops. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
 | `tests/integration/lib.php` | 44 | The class scenario has 27 non-getter- and setter-methods. Consider refactoring scenario to keep number of methods under 25. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
 | `tests/integration/lib.php` | 44 | The class scenario has 27 public methods. Consider refactoring scenario to keep number of public methods under 10. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
@@ -79,7 +80,7 @@ aufgeführt).
 | `tests/integration/scenario.php` | 974 | The function scenario_x01() has an NPath complexity of 3228. The configured NPath complexity threshold is 200. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
 | `tests/performance_test.php` | 73 | The method test_noop_run_budget() has a Cyclomatic Complexity of 10. The configured cyclomatic complexity threshold is 10. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
 | `tests/race_test.php` | 40 | The class race_test has 14 public methods. Consider refactoring race_test to keep number of public methods under 10. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
-| `tests/race_test.php` | 90 | Avoid using short method names like race_test::gm(). The configured minimum method name length is 3. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
-| `tests/race_test.php` | 264 | Avoid unused parameters such as '$context'. | belassen | Signatur der Testnaht `($point, $context)` |
+| `tests/race_test.php` | 84 | Avoid using short method names like race_test::gm(). The configured minimum method name length is 3. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
+| `tests/race_test.php` | 258 | Avoid unused parameters such as '$context'. | belassen | Signatur der Testnaht `($point, $context)` |
 | `tests/reconciler_test.php` | 35 | The class reconciler_test has 11 public methods. Consider refactoring reconciler_test to keep number of public methods under 10. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |
 | `tests/reconciler_test.php` | 376 | Avoid using short method names like reconciler_test::gm(). The configured minimum method name length is 3. | belassen | Test: Szenario-/Fixture-Hilfen, kleine Arrays, Kurzname `gm()` für die Mitgliedschaftszeile |

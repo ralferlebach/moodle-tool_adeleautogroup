@@ -275,6 +275,14 @@ dieselbe Prüfung. Beleg: `config_test::test_repair_onto_group_of_rule_without_t
   (einschließlich Pflichtschritten wie „Behat features“), jeder Satz gleich dem gepinnten Stand,
   Vorgängerstand gleich `integration.yml`, Browser je Datenbank ≥ 19 bestanden, 0 fehlgeschlagen,
   0 übersprungen, 0 flaky.
+- Was lief, belegt jeder Pflichtjob selbst (`ci-record.sh`, `<key>.counts` aus den eigenen Logs):
+  PHPUnit des Tools ≥ 94 Tests und Behat ≥ 4 Szenarien je PHP-×-DB-Job, PHPUnit in Coverage, jedes in
+  `integration.yml` genannte Szenario (beide Upgrade-Phasen) mit Prüfungen und 0 Fehlern, T20 (drei
+  Suiten) und T18. Fehlt ein Fall, ist das Gate rot – ein nicht ausgeführter Pflichtfall wird nie
+  abgenommen.
+- Einrichtung vor Tests: jeder Job prüft direkt nach dem Checkout, dass die Pins auflösen
+  („Preflight“); Testschritte laufen nur nach erfolgreicher Einrichtung (`steps.install.outcome`),
+  sonst meldet „Setup failed - no test step ran“ die Ursache und die Testschritte sind übersprungen.
 - Gegenproben des Gates (lokal mit einem `gh`-Stellvertreter auf Fixture-Läufen): grün im
   Normalfall, rot bei fehlendem Helfer, leeren/falschen Pins, übersprungenem oder fehlendem Job,
   übersprungenem Behat-Schritt, abweichendem MariaDB-Commit, fehlendem Bericht oder Satz, flaky,

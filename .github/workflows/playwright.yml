@@ -36,7 +36,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready" --health-interval=10s
+          --health-cmd="pg_isready -U moodle -d moodle" --health-interval=10s
           --health-timeout=5s --health-retries=5
       mariadb:
         image: mariadb:10.11.10
@@ -63,6 +63,15 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: plugin
+      - name: Preflight - the pinned companions resolve (before the expensive setup)
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          # A wrong or unpushed pin stops here, in seconds, with its own cause - not as a failed
+          # installation or failed tests (re-audit 2026120200, CI-01/CI-03).
+          set -a; . plugin/.github/adele-pins.env; set +a
+          VERSION_PHP=plugin/version.php PIN_DIR="$RUNNER_TEMP/adele-pins" bash plugin/.github/scripts/adele-companions.sh check
 
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
@@ -134,6 +143,7 @@ jobs:
       # ("The configuration file config.php already exists"), so we must not
       # pre-create one from config-dist.php.
       - name: Install Moodle site
+        id: install
         run: |
           cd moodle
           # install.php requires an existing, writable dataroot — it will not
@@ -149,6 +159,11 @@ jobs:
             --fullname="CI" --shortname="CI" \
             --adminpass="Admin!23" --adminemail=ci@example.invalid
 
+      - name: Setup failed - no test step ran
+        if: ${{ !cancelled() && steps.install.outcome != 'success' }}
+        run: |
+          echo "::error::The setup (installation of Moodle, the plugin and its pinned companions) failed - see that step. No test step below ran; they are shown as skipped, not as failed tests. The release gate treats skipped required steps as red."
+          exit 1
       # audit.spec.js checks the pages in German and English: the German language pack (Moodle's
       # own strings); the tool brings its German strings itself.
       - name: German language pack
