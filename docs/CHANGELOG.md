@@ -1,5 +1,22 @@
 # Changelog – tool_adeleautogroup
 
+## 0.1.0-dev (2026120401) – 04.12.2026, #7 Admin-Navigation
+
+Nur das Tool; ADELE unverändert (local, mod, enrol 2026120400, Pins unverändert – Trees, local löst
+weiterhin auf `9c18ee63` auf). Kein Upgrade-Schritt.
+
+- `settings.php`: Die Kategorie unter `tools` und die Einstellungen nur, wenn `tools` im Admin-Baum
+  existiert (`$ADMIN->locate()`); Moodle legt `tools` nur für `moodle/site:config` an, lädt die
+  `settings.php` der Tools aber für alle, deren Admin-Baum gebaut wird. Vorher meldete Moodle zweimal
+  „parent does not exist!“ – beobachtet für einen Manager ohne Website-Konfiguration (die „Lehrkraft“
+  im local_adele-Szenario `adele_crossstack_flows.feature:112` hat dort die Systemrolle Manager).
+- Die Übersicht (`tool/adeleautogroup:overview`, Manager) hing an dieser Kategorie und fehlte damit
+  für Manager ohne Website-Konfiguration ganz im Admin-Baum – `overview.php` verweigerte sie
+  („accessdenied“). Jetzt unter „Berichte“, wenn die Kategorie fehlt; dieselbe Seite, dieselbe
+  Capability.
+- Tests: `admin_navigation_test` (4), Behat `admin_navigation.feature` (3, `@javascript`); Story-Abdeckung
+  T16/T19 ergänzt (25 Stories, 151 Verweise).
+
 ## 0.1.0-dev (2026120400), Nachtrag 04.12.2026 – T20 in der Umgebung der ADELE-CI
 
 Ohne Versionssprung (nur CI). Lauf `128014188141` (Integration, Tool `940de33`, ADELE 2026120400 über

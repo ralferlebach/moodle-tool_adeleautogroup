@@ -115,7 +115,10 @@
     "phpunit:tests/structure_test.php::test_rule_belongs_to_its_course",
     "playwright:tests/playwright/audit.spec.js::HTTP: GET, missing or wrong sesskey",
     "playwright:tests/playwright/audit.spec.js::a preview made before a change cannot activate",
-    "behat:tests/behat/course_page.feature::Only who may manage the course"
+    "behat:tests/behat/course_page.feature::Only who may manage the course",
+    "phpunit:tests/admin_navigation_test.php::test_overview_without_the_capability_is_refused",
+    "phpunit:tests/admin_navigation_test.php::test_manager_without_site_configuration_reaches_the_overview",
+    "behat:tests/behat/admin_navigation.feature::A manager without site configuration reaches the overview"
   ],
   "T17": [
     "phpunit:tests/privacy/provider_test.php::test_deletion_holds_the_automation",
@@ -154,7 +157,11 @@
     "playwright:tests/playwright/accessibility.spec.js::axe: site overview",
     "playwright:tests/playwright/accessibility.spec.js::keyboard: the rule form can be filled",
     "playwright:tests/playwright/audit.spec.js::German and English",
-    "playwright:tests/playwright/audit.spec.js::keyboard: an invalid rule shows its error at the field"
+    "playwright:tests/playwright/audit.spec.js::keyboard: an invalid rule shows its error at the field",
+    "phpunit:tests/admin_navigation_test.php::test_teacher_and_learner_build_the_tree_without_debugging",
+    "phpunit:tests/admin_navigation_test.php::test_site_administrator_keeps_category_settings_and_overview",
+    "behat:tests/behat/admin_navigation.feature::A teacher without site configuration navigates",
+    "behat:tests/behat/admin_navigation.feature::A learner navigates dashboard and course"
   ],
   "T20": [
     "ci:.github/workflows/integration.yml::t20"

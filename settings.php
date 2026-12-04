@@ -24,9 +24,15 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-$ADMIN->add('tools', new admin_category('tool_adeleautogroup_category', get_string('pluginname', 'tool_adeleautogroup')));
+// Moodle builds the 'tools' category only for site administrators (admin/settings/plugins.php,
+// $hassiteconfig), but loads this file for everybody whose admin tree is built - a manager without
+// site configuration, for one. Without that parent, $ADMIN->add() reported "parent does not exist!" (#7):
+// the category and the settings exist only where 'tools' does.
+if ($ADMIN->locate('tools')) {
+    $ADMIN->add('tools', new admin_category('tool_adeleautogroup_category', get_string('pluginname', 'tool_adeleautogroup')));
+}
 
-if ($hassiteconfig) {
+if ($hassiteconfig && $ADMIN->locate('tool_adeleautogroup_category')) {
     $settings = new admin_settingpage('tool_adeleautogroup', get_string('settings', 'tool_adeleautogroup'));
     $settings->add(new admin_setting_heading(
         'tool_adeleautogroup/names',
@@ -86,9 +92,14 @@ if ($hassiteconfig) {
     $ADMIN->add('tool_adeleautogroup_category', $settings);
 }
 
-$ADMIN->add('tool_adeleautogroup_category', new admin_externalpage(
+// The overview of configured courses, guarded by tool/adeleautogroup:overview (system context,
+// manager). Site administrators find it in the tool's category; a manager without site
+// configuration has no 'tools' category, so it is registered under 'reports' (always part of the
+// admin tree, admin/settings/top.php). Same page, same capability - nobody gains access.
+$overview = new admin_externalpage(
     'tool_adeleautogroup_overview',
     get_string('overview', 'tool_adeleautogroup'),
     new moodle_url('/admin/tool/adeleautogroup/overview.php'),
     'tool/adeleautogroup:overview'
-));
+);
+$ADMIN->add($ADMIN->locate('tool_adeleautogroup_category') ? 'tool_adeleautogroup_category' : 'reports', $overview);
